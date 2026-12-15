@@ -15,6 +15,8 @@
     "publish": "node src/publish.mjs",
     "run": "node --experimental-strip-types --no-warnings src/run.ts",
     "check": "node --experimental-strip-types --no-warnings src/check.ts",
+    "import": "node --experimental-strip-types --no-warnings src/edm-import.ts",
+    "lines": "node --experimental-strip-types --no-warnings src/linecheck.ts",
     "validate": "node --experimental-strip-types --no-warnings src/validate.ts",
     "serve": "node src/serve.mjs",
     "test": "node --experimental-strip-types --no-warnings --test test/*.test.ts",

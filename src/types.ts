@@ -112,7 +112,8 @@ export interface GridFile {
   suggestUrl: string | null;
   editable: typeof EDITABLE;
   stations: Omit<Station, 'district' | 'abroad'>[];
-  lines: (Omit<Line, 'path' | 'transformer' | 'xpu'> & { name: string; path: number[]; corrected?: string[] })[];
+  /** `ends`: what the line leads to at each end; `abroad`: the country's code where an end is not in Germany */
+  lines: (Omit<Line, 'path' | 'transformer' | 'xpu'> & { name: string; ends: [string, string]; abroad?: [string, string]; path: number[]; corrected?: string[] })[];
   plants: (Plant & { simulated: boolean; corrected?: string[] })[];
   windPlaces: WindPlace[];
   corrections: Correction[];
@@ -133,6 +134,50 @@ export interface SkyFrames {
   wind: { everyHours: number; frames: number; u: string; v: string };
   /** unsigned bytes, 0 clear to 200 covered */
   cloud: { everyHours: number; frames: number; cover: string };
+}
+
+/**
+ * How full each line is in the model: a signed byte for each line of the grid file, in its order,
+ * frame after frame, in base64. A unit is `step` percent of the line's rating; positive runs from
+ * the line's `from` to its `to`. Simulated only: measured loads of single lines are not public.
+ */
+export interface LineLoads {
+  everyHours: number;
+  frames: number;
+  step: number;
+  /** percent of its rating an alternating current line is held to, so the grid stands if another fails */
+  secure: number;
+  load: string;
+}
+
+/** A unit of a power plant as the regulator lists it. */
+export interface PlantUnit {
+  name: string;
+  mw: number;
+  /** the year it went into service, 0 where not known */
+  since: number;
+  /** `reserve`: kept for emergencies, not for the market; `paused`: out of service for now */
+  status: 'running' | 'reserve' | 'paused';
+  /** it gives heat too */
+  heat: boolean;
+  /** measured MW, hour by hour from the file's `from`, null where not published; absent for units under 100 MW */
+  out?: (number | null)[];
+}
+
+/** units.json: what each plant consists of and what its units really made, some days back. */
+export interface UnitsFile {
+  contract: 1;
+  kind: 'units';
+  generatedAt: string;
+  credits: string[];
+  gridVersion: string;
+  /** the first hour of every `out` */
+  from: string;
+  hours: number;
+  /** by the plant's id in grid.json; plants the regulator does not list are absent */
+  plants: Record<string, { company: string; units: PlantUnit[] }>;
+  /** what the model made in the days up to the run file's first hour, MW by source, null where it did not run */
+  model: { from: string; hours: number; series: Partial<Record<SeriesKey, (number | null)[]>> };
 }
 
 export interface RunFile {
@@ -157,5 +202,6 @@ export interface RunFile {
   borders: Record<string, Pair & { score: Score | null }>;
   /** MW a state sends out (positive) or takes in, as simulated */
   states: { id: string; net: number[] }[];
+  lines: LineLoads;
   sky: SkyFrames;
 }

@@ -11,12 +11,15 @@
 import { join } from 'node:path';
 import { Bench, keepTuning, keptTuning, tune, windConfig, type Conditions } from './bench.ts';
 import { correct, readBase, readCorrections } from './dataset.ts';
+import { toEdm } from './edm.ts';
 import { engineVersion, isSimulated, ROOT } from './engine.ts';
+import { lineEnds, packLoads, shownLines } from './lines.ts';
 import { measured, score, type Hourly } from './measured.ts';
 import { readJson, writeWhole } from './net.ts';
 import { readyOf } from './ready.ts';
 import { DAY, H, iso, layWindow } from './time.ts';
 import { EDITABLE, SERIES, type Dataset, type GridFile, type Pair, type RunFile, type Score, type SeriesKey } from './types.ts';
+import { keepDay, unitsFile } from './units.ts';
 import { forecastRuns } from './weather.ts';
 
 const CREDITS = [
@@ -86,14 +89,27 @@ const run: RunFile = {
   series: Object.fromEntries(SERIES.map((k) => [k, pair(sim.series[k], m.series[k], k === 'price' ? 1 : 0)])) as RunFile['series'],
   borders: Object.fromEntries(Object.keys(sim.borders).map((k) => [k, pair(sim.borders[k], m.borders[k])])),
   states: Object.entries(sim.states).map(([id, s]) => ({ id, net: line(s).map((v) => v ?? 0) })),
+  lines: packLoads(sim.flows, data.lines),
   sky: bench.skyFrames(from, hours, shift),
 };
 writeWhole(join(ROOT, 'out', 'run.json'), JSON.stringify(run));
-writeWhole(join(ROOT, 'out', 'grid.json'), JSON.stringify(gridFile(data, at)));
+writeNew('grid.json', gridFile(data, at));
+writeNew('energydatamodel.json', toEdm(data));
+keepDay(from, Object.fromEntries(SERIES.map((k) => [k, run.series[k].model])));
+const units = await unitsFile(data, from, offline, ['Units and their output: Bundesnetzagentur | SMARD.de (CC BY 4.0)']);
+if (units) writeNew('units.json', units);
+
+/** Write a file only when more than the time of writing is new, so that nothing is uploaded twice. */
+function writeNew(name: string, file: object): void {
+  const path = join(ROOT, 'out', name);
+  const text = (x: object) => JSON.stringify({ ...x, generatedAt: '' });
+  const was = readJson<object>(path);
+  if (!was || text(was) !== text(file)) writeWhole(path, JSON.stringify(file));
+}
 
 /** The dataset as the page reads it: names on the lines, paths flat, what was corrected marked. */
 function gridFile(d: Dataset, generatedAt: string): GridFile {
-  const names = new Map(d.stations.map((s) => [s.id, s.name]));
+  const ends = lineEnds(d);
   const touched = new Map<string, string[]>();
   for (const k of d.corrections) touched.set(k.target, [...(touched.get(k.target) ?? []), k.id]);
   const mark = (id: string) => (touched.has(id) ? { corrected: touched.get(id) } : {});
@@ -106,9 +122,9 @@ function gridFile(d: Dataset, generatedAt: string): GridFile {
     suggestUrl: config.suggestUrl,
     editable: EDITABLE,
     stations: d.stations.map(({ district: _d, abroad: _a, ...s }) => ({ ...s, ...mark(s.id) })),
-    lines: d.lines
-      .filter((l) => !l.transformer)
-      .map(({ transformer: _t, xpu: _x, path, ...l }) => ({ ...l, name: [names.get(l.from), names.get(l.to)].filter(Boolean).join(' – '), path: path.flat(), ...mark(l.id) })),
+    lines: shownLines(d.lines)
+      .map((i) => d.lines[i])
+      .map(({ transformer: _t, xpu: _x, path, ...l }) => ({ ...l, name: ends.get(l.id)!.ends.filter(Boolean).join(' – '), ...ends.get(l.id)!, path: path.flat(), ...mark(l.id) })),
     plants: d.plants.map((p) => ({ ...p, simulated: isSimulated(p.fuel, p.state) && !notSimulated.includes(p.id), ...mark(p.id) })),
     windPlaces: d.windPlaces,
     corrections: d.corrections,
@@ -119,4 +135,5 @@ const s = (a: number, b: number) => `${((b - a) / 1000).toFixed(1)} s`;
 console.log(`${run.from} + ${hours} h, forecast ${run.forecastRun}, measured until ${run.measuredUntil}, dataset ${data.version} with ${data.corrections.length} corrections`);
 console.log(`tuning ${tuning ? `wind x${tuning.windFactor}, gas ${tuning.gasEurPerMWh} EUR/MWh` : 'none'}; fetched in ${s(t0, fetched)}, simulated in ${s(fetched, performance.now())}`);
 console.log(`ready: ${ready ? JSON.stringify(ready) : 'not known, the engine keeps its own'}`);
+console.log(`units: ${units ? `${Object.keys(units.plants).length} plants, ${Object.values(units.plants).flatMap((p) => p.units).filter((u) => u.out).length} units with their output up to ${iso(Date.parse(units.from) / 1000 + units.hours * H)}` : 'none'}`);
 console.table(Object.fromEntries(SERIES.map((k: SeriesKey) => [k, run.series[k].score])));

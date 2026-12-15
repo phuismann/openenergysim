@@ -2,6 +2,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { engineFile, engineVersion, loadEngine, putDataset, ROOT, RULES, type Engine } from './engine.ts';
+import { LINES_EVERY } from './lines.ts';
 import { CACHE, readJson, writeWhole } from './net.ts';
 import { BORDERS, type Hourly, type Measured } from './measured.ts';
 import { DAY, H, hourOf2025, iso, YEAR_START } from './time.ts';
@@ -17,6 +18,8 @@ export interface Simulated {
   series: Record<SeriesKey, Hourly>;
   borders: Record<string, Hourly>;
   states: Record<string, Hourly>;
+  /** every `LINES_EVERY` hours from the first: MW on each line of the dataset, positive from its `from` to its `to` */
+  flows: Float64Array[];
 }
 
 export interface Conditions {
@@ -130,12 +133,19 @@ export class Bench {
     const real = 1 / this.E.NATIONAL_SCALE;
     const acc = new Map<number, { n: number; v: Record<string, number> }>();
     const end = this.minute(to, shift);
+    const flows: { n: number; mw: Float64Array }[] = [];
     const border = new Map(Object.entries(BORDERS).flatMap(([id, b]) => b.market.map((m) => [m, id] as const)));
     while (co.clock < end) {
       co.step(15);
       const mid = YEAR_START + (co.clock - 7.5 - this.E.UTC_LAG_MIN) * 60 + shift;
       const hour = Math.floor(mid / H) * H;
       if (hour < from || hour >= to) continue;
+      const frame = (hour - from) / H / LINES_EVERY;
+      if (Number.isInteger(frame)) {
+        const f = (flows[frame] ??= { n: 0, mw: new Float64Array(co.grid.flow.length) });
+        f.n++;
+        for (let i = 0; i < f.mw.length; i++) f.mw[i] += co.grid.flow[i] * real;
+      }
       const snap = co.snapshot();
       const e = acc.get(hour) ?? { n: 0, v: {} };
       acc.set(hour, e);
@@ -161,6 +171,7 @@ export class Bench {
       },
       borders: Object.fromEntries(Object.keys(BORDERS).map((id) => [id, line(`border ${id}`)])),
       states: Object.fromEntries(this.E.GERMANY.regions.map((r: { id: string }) => [r.id, line(r.id)])),
+      flows: flows.map((f) => f.mw.map((v) => v / f.n)),
     };
   }
 }

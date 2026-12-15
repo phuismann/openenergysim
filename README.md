@@ -3,8 +3,9 @@
 Germany's transmission grid and power plants as open data that anyone can correct, run on
 Powerstate's engine and compared hour by hour with what was measured.
 
-This project makes the data. The Powerstate site only draws it: it reads two files,
-`out/run.json` and `out/grid.json`, described in [contract/README.md](contract/README.md).
+This project makes the data. The Powerstate site only draws it: it reads the files in `out/`, described in
+[contract/README.md](contract/README.md). The grid and the plants are there in the open
+[Energy Data Model](https://www.energydatamodel.org/) too.
 
 ## Set up
 
@@ -24,8 +25,10 @@ seconds. `npm run serve` gives the page on this computer its files at `http://lo
 | Command | What it does |
 |---|---|
 | `npm run run` | Fetch, simulate, compare, write `out/`. Start it every 15 minutes. `-- --offline` uses the cache. |
-| `npm run publish` | Run and upload both files to the public store. `publish/task.ps1` starts it every 15 minutes on Windows; the log is `cache/publish.log`. |
+| `npm run import -- <file> --reason="..." --source="..."` | Take a changed `energydatamodel.json` back in, as corrections. |
+| `npm run publish` | Run and upload the files that changed to the public store. `publish/task.ps1` starts it every 15 minutes on Windows; the log is `cache/publish.log`. |
 | `npm run check -- <file>` | Run the same days with and without one correction and print both errors. |
+| `npm run lines` | Set the model's line loads beside the regulator's list of overloaded lines. |
 | `npm run validate` | Check `data/` without the engine or the network. |
 | `npm test` / `npm run typecheck` | Tests and types. |
 | `npm run calibrate` | Choose the forecast stations again and fit their wind (`config/wind.json`). |
@@ -37,7 +40,7 @@ seconds. `npm run serve` gives the page on this computer its files at `http://lo
 
 The full guide, with where to find the right values: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Add one file to `data/corrections/`, for example `2027-01-rating-moers.json`:
+Add one file to `data/corrections/`, for example `2027-01-10-rating-moers.json`:
 
 ```json
 {
@@ -81,7 +84,10 @@ The weather of past hours is the newest forecast run that covers them, not a mea
 
 - **Not every unit by itself.** The engine runs 16 state fleets on the real 220/380 kV grid. A
   corrected plant moves its state's fleet of that fuel.
-- **Not a statement about single lines.** Line loading is not measured publicly, so it is not published.
+- **Not a measurement of single lines.** How full a line is comes from the model's load flow alone: measured
+  loads of single lines are not public. The pattern can be checked against the lines the operators found
+  overloaded most often (`npm run lines`). A single short line can be wrong, and some are: a district's
+  power enters at all its substations, not at the real one.
 - Plants at sea, oil plants and "other" are on the map but not in the simulation.
 
 ## Sources and licences
@@ -92,6 +98,8 @@ The weather of past hours is the newest forecast run that covers them, not a mea
 | `data/plants` | Marktstammdatenregister, © Bundesnetzagentur | dl-de/by-2-0 |
 | Forecasts | Deutscher Wetterdienst | free with credit |
 | `data/plants/biomass-months.json`, `config/load-2025.json` | Energy-Charts | CC BY 4.0 |
+| Units of the plants and their real output | Bundesnetzagentur, SMARD.de | CC BY 4.0 |
+| `data/official/overloaded-2023-q4.json` | Bundesnetzagentur, Quartalsbericht Netzengpassmanagement Q4 2023; places by this project | named with credit |
 | Measured values | Energy-Charts; prices Bundesnetzagentur, SMARD.de | CC BY 4.0 |
 
 `data/grid` and everything derived from it stays under ODbL 1.0. The code has no licence yet.
