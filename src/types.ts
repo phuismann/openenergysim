@@ -82,11 +82,24 @@ export const EDITABLE: Record<'line' | 'station' | 'plant', Record<string, [numb
   plant: { mw: [0, 6000], name: 'text' },
 };
 
+/**
+ * What a correction file may also set, all three together: a line that runs at another voltage now joins the
+ * stations of that voltage. Not offered on the map.
+ */
+export const VOLTAGE = ['kv', 'from', 'to'] as const;
+
 export const kindOf = (id: string): 'line' | 'station' | 'plant' | null =>
   /^L\d{4}$/.test(id) ? 'line' : /^S\d{4}$/.test(id) ? 'station' : /^P\d{4}$/.test(id) ? 'plant' : null;
 
 export type SeriesKey = 'load' | 'wind' | 'solar' | 'lignite' | 'coal' | 'gas' | 'biomass' | 'hydro' | 'net' | 'price';
 export const SERIES: SeriesKey[] = ['load', 'wind', 'solar', 'lignite', 'coal', 'gas', 'biomass', 'hydro', 'net', 'price'];
+
+/** The sources a state's output is told apart by. */
+export const SOURCES = ['wind', 'solar', 'lignite', 'coal', 'gas', 'biomass', 'hydro'] as const;
+export type Source = (typeof SOURCES)[number];
+
+/** A district: its official key, name, lon, lat, and its NUTS 3 codes, the newest first. */
+export type District = [key: string, name: string, lon: number, lat: number, codes: string[]];
 
 export interface Score {
   hours: number;
@@ -114,8 +127,15 @@ export interface GridFile {
   stations: Omit<Station, 'district' | 'abroad'>[];
   /** `ends`: what the line leads to at each end; `abroad`: the country's code where an end is not in Germany */
   lines: (Omit<Line, 'path' | 'transformer' | 'xpu'> & { name: string; ends: [string, string]; abroad?: [string, string]; path: number[]; corrected?: string[] })[];
-  plants: (Plant & { simulated: boolean; corrected?: string[] })[];
-  windPlaces: WindPlace[];
+  /** `district`: its place in `districts`; `feeds`: the state a farm at sea sends its power to */
+  plants: (Plant & { simulated: boolean; corrected?: string[]; district?: number; feeds?: string })[];
+  /** a ninth value: the place in `districts`, -1 at sea */
+  windPlaces: [...WindPlace, number][];
+  /**
+   * [NUTS 3 code, name, lon, lat, official key (the first five digits of its municipalities' keys), MW of solar
+   * on its roofs and in parks too small for `plants`]
+   */
+  districts: [string, string, number, number, string, number][];
   corrections: Correction[];
 }
 
@@ -148,6 +168,41 @@ export interface LineLoads {
   /** percent of its rating an alternating current line is held to, so the grid stands if another fails */
   secure: number;
   load: string;
+}
+
+/**
+ * What the model does so that no line is too full. The market may plan more power through a line than
+ * it can carry: then wind and sun before it are held back and plants behind it make more. Simulated only.
+ */
+export interface Relief {
+  /** [NUTS 3 code or state, name, lon, lat]: the lists below count in this one */
+  places: [string, string, number, number][];
+  /** for each hour, three numbers a place, the largest first: place, MW of wind and sun held back there, percent of what they could make */
+  held: number[][];
+  /** hours from one plan to the next, the first for the run's first hour */
+  everyHours: number;
+  plans: ReliefPlan[];
+}
+
+export interface ReliefPlan {
+  /** two numbers a place: place, MW its other plants make more for the lines, or less where negative */
+  moved: number[];
+  /** the same by neighbour: MW more into Germany */
+  borders: Record<string, number>;
+  /** who makes less, who makes more in its place, and how many MW: the largest first. Kinds and places as in `by` */
+  swaps: [kind: 'held' | 'plants' | 'border', from: number | string, kind: 'held' | 'plants' | 'border', to: number | string, mw: number][];
+  /** the lines that would pass their limit without the plan, the fullest first */
+  lines: {
+    /** its place in the grid file */
+    line: number;
+    /** percent of its rating it would carry */
+    without: number;
+    /**
+     * who takes most off it: wind and sun held back, other plants, or trade with a neighbour; its place
+     * (a neighbour's code); MW it makes more or less in all; MW this takes off the line
+     */
+    by: [kind: 'held' | 'plants' | 'border', where: number | string, mw: number, off: number][];
+  }[];
 }
 
 /** A unit of a power plant as the regulator lists it. */
@@ -229,8 +284,12 @@ export interface RunFile {
   series: Record<SeriesKey, Pair & { score: Score | null }>;
   /** MW into Germany, by neighbour */
   borders: Record<string, Pair & { score: Score | null }>;
-  /** MW a state sends out (positive) or takes in, and what it needs, as simulated */
-  states: { id: string; net: number[]; load: number[] }[];
+  /**
+   * MW a state sends out (positive) or takes in, what it needs, and what each source makes there, as
+   * simulated; `installed`: MW of each source that stands there, the farms at sea with the state they feed
+   */
+  states: { id: string; net: number[]; load: number[]; made: Partial<Record<Source, number[]>>; installed: Partial<Record<Source, number>> }[];
   lines: LineLoads;
+  relief: Relief;
   sky: SkyFrames;
 }

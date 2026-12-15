@@ -9,7 +9,7 @@ const STEP = 1.25;
  * Percent of its rating the engine holds an alternating current line to (`SECURE_SHARE`), by moving
  * generation, so that the grid stands if any one line fails. A direct current link may run full.
  */
-const SECURE = 70;
+export const SECURE = 70;
 
 /** Which lines the grid file holds, by their place in the dataset: all but a substation's transformers. */
 export const shownLines = (lines: Line[]): number[] => lines.flatMap((l, i) => (l.transformer ? [] : [i]));

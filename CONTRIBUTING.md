@@ -70,7 +70,8 @@ edited by hand, so each change keeps its reason and its source.
 | `L0001` a line | `mva` rating of all circuits together, `circuits`, `km`, `xpu` reactance on 100 MVA |
 | `S0001` a substation | `name` |
 
-A corrected `circuits` needs its `mva` and `xpu` too.
+A corrected `circuits` needs its `mva` and `xpu` too. A line that runs at another voltage now takes `kv`, `from` and
+`to` together, because it joins other parts of the two substations: both stations must have that voltage.
 
 ## Where the right values are
 

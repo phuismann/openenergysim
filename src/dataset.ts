@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from './engine.ts';
-import { EDITABLE, kindOf, type Correction, type Dataset, type Line, type LngLat, type Plant, type Station } from './types.ts';
+import { EDITABLE, kindOf, VOLTAGE, type Correction, type Dataset, type Line, type LngLat, type Plant, type Station } from './types.ts';
 
 const DATA = join(ROOT, 'data');
 type Feature = { type: 'Feature'; id: string; geometry: { type: string; coordinates: unknown }; properties: Record<string, unknown> };
@@ -59,7 +59,13 @@ export function problemsOf(c: Correction, d: Dataset): string[] {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(c.date ?? '')) out.push('date must be YYYY-MM-DD');
   const set = Object.entries(c.set ?? {});
   if (!set.length) out.push('set is empty');
+  const voltage = kind === 'line' ? VOLTAGE.filter((k) => Object.hasOwn(c.set ?? {}, k)) : [];
+  if (voltage.length) {
+    const ends = [c.set.from, c.set.to].map((id) => d.stations.find((s) => s.id === id));
+    if (voltage.length < VOLTAGE.length || c.set.from === c.set.to || ends.some((s) => s?.kv !== c.set.kv)) out.push('a line at another voltage needs kv, from and to, and both stations must have that voltage');
+  }
   for (const [key, value] of set) {
+    if ((voltage as string[]).includes(key)) continue;
     const rule = kind && Object.hasOwn(EDITABLE[kind], key) ? EDITABLE[kind][key] : undefined;
     if (!rule) out.push(`"${key}" cannot be corrected${kind ? ` on a ${kind}` : ''}`);
     else if (rule === 'text') {

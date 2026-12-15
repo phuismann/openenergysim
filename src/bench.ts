@@ -6,20 +6,20 @@ import { LINES_EVERY } from './lines.ts';
 import { CACHE, readJson, writeWhole } from './net.ts';
 import { BORDERS, type Hourly, type Measured } from './measured.ts';
 import { DAY, H, hourOf2025, iso, YEAR_START } from './time.ts';
-import type { Dataset, SeriesKey, SkyFrames } from './types.ts';
 import type { Ready } from './ready.ts';
+import { ReliefWatch } from './relief.ts';
+import { SOURCES, type Dataset, type District, type Line, type SeriesKey, type SkyFrames, type Source } from './types.ts';
 import { Sky, type ForecastRun, type WindConfig } from './weather.ts';
 
 const STATES = join(CACHE, 'states');
-/** The compared series that are one of the model's fuels under the same name. */
-const FUELS = ['wind', 'solar', 'lignite', 'coal', 'gas', 'biomass', 'hydro'] as const;
-
 export interface Simulated {
   series: Record<SeriesKey, Hourly>;
   borders: Record<string, Hourly>;
-  states: Record<string, { net: Hourly; load: Hourly }>;
+  states: Record<string, { net: Hourly; load: Hourly; made: Record<Source, Hourly> }>;
   /** every `LINES_EVERY` hours from the first: MW on each line of the dataset, positive from its `from` to its `to` */
   flows: Float64Array[];
+  /** what was done so that no line is too full; only where a run was asked to watch it */
+  relief: ReliefWatch | null;
 }
 
 export interface Conditions {
@@ -127,10 +127,11 @@ export class Bench {
     for (const f of readdirSync(STATES)) if (Date.parse(f.slice(-15, -5)) / 1000 < before) rmSync(join(STATES, f));
   }
 
-  /** Run from a state to `to`, keeping the hours from `from` on, at real scale. */
-  run(state: string, shift: number, from: number, to: number): Simulated {
+  /** Run from a state to `to`, keeping the hours from `from` on, at real scale. `watch`: write down what is done for the lines too. */
+  run(state: string, shift: number, from: number, to: number, watch?: { lines: Line[]; districts: District[] }): Simulated {
     const co = this.open(state);
     const real = 1 / this.E.NATIONAL_SCALE;
+    const relief = watch ? new ReliefWatch(co, real, watch.lines, watch.districts) : null;
     const acc = new Map<number, { n: number; v: Record<string, number> }>();
     const end = this.minute(to, shift);
     const flows: { n: number; mw: Float64Array }[] = [];
@@ -140,6 +141,7 @@ export class Bench {
       const mid = YEAR_START + (co.clock - 7.5 - this.E.UTC_LAG_MIN) * 60 + shift;
       const hour = Math.floor(mid / H) * H;
       if (hour < from || hour >= to) continue;
+      relief?.step((hour - from) / H);
       const frame = (hour - from) / H / LINES_EVERY;
       if (Number.isInteger(frame)) {
         const f = (flows[frame] ??= { n: 0, mw: new Float64Array(co.grid.flow.length) });
@@ -156,7 +158,10 @@ export class Bench {
       put('net', (snap.totals.imports - snap.totals.exports) * real);
       put('price', snap.totals.price);
       for (const r of snap.regions) {
-        for (const [f, v] of Object.entries(r.byFuel)) put(f, (v as number) * real);
+        for (const [f, v] of Object.entries(r.byFuel)) {
+          put(f, (v as number) * real);
+          put(`${f} ${r.id}`, (v as number) * real);
+        }
         put(r.id, r.np * real);
         put(`load ${r.id}`, r.demand * real);
       }
@@ -168,11 +173,12 @@ export class Bench {
         load: line('load'),
         net: line('net'),
         price: line('price'),
-        ...(Object.fromEntries(FUELS.map((f) => [f, line(f)])) as Record<(typeof FUELS)[number], Hourly>),
+        ...(Object.fromEntries(SOURCES.map((f) => [f, line(f)])) as Record<Source, Hourly>),
       },
       borders: Object.fromEntries(Object.keys(BORDERS).map((id) => [id, line(`border ${id}`)])),
-      states: Object.fromEntries(this.E.GERMANY.regions.map((r: { id: string }) => [r.id, { net: line(r.id), load: line(`load ${r.id}`) }])),
+      states: Object.fromEntries(this.E.GERMANY.regions.map((r: { id: string }) => [r.id, { net: line(r.id), load: line(`load ${r.id}`), made: Object.fromEntries(SOURCES.map((f) => [f, line(`${f} ${r.id}`)])) as Record<Source, Hourly> }])),
       flows: flows.map((f) => f.mw.map((v) => v / f.n)),
+      relief,
     };
   }
 }

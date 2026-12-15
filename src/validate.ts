@@ -1,5 +1,7 @@
 /** Check data/ without the engine: what a pull request can run. `npm run validate` */
+import { fileURLToPath } from 'node:url';
 import { correct, problemsOf, readBase, readCorrections } from './dataset.ts';
+import { readDistricts } from './districts.ts';
 
 const base = readBase();
 const out: string[] = [];
@@ -18,6 +20,12 @@ for (let m = 0; m < 12; m++) {
   if (!(mw > 0 && mw < 10000)) out.push(`biomass-months.json has no sound value for month ${m + 1}`);
 }
 for (const p of base.windPlaces) if (p.length !== 8 || !p[0] || !(p[3] > 0) || !(p[4] >= 1)) out.push(`wind-places.json: ${JSON.stringify(p)} is not whole`);
+const districts = readDistricts(fileURLToPath(new URL('..', import.meta.url)));
+const codes = new Set(districts.rows.flatMap((d) => d[4]));
+for (const s of base.stations) if (s.district && !codes.has(s.district)) out.push(`${s.id} lies in a district that places/districts.json does not have: ${s.district}`);
+const row = (i: number | undefined) => i !== undefined && !!districts.rows[i];
+for (const p of base.plants) if (p.fuel !== 'offshore' && !row(districts.plants[p.id])) out.push(`${p.id} has no district: run src/districts.py`);
+if (districts.windPlaces.length !== base.windPlaces.length || base.windPlaces.some((p, i) => !!p[7] === row(districts.windPlaces[i]))) out.push('the wind places and their districts do not fit: run src/districts.py');
 const corrections = readCorrections();
 for (const c of corrections) for (const p of problemsOf(c, base)) out.push(`corrections/${c.id}.json: ${p}`);
 if (!out.length) correct(base, corrections);
