@@ -50,6 +50,8 @@ const over = full.filter((v) => Math.abs(v) * run.lines.step > 100).length / ful
 if (!full.some((v) => v) || over > 0.02) wrong.push(`${Math.round(over * 100)} % of the line loads are over the rating`);
 const load = run.series.load.model;
 if (Math.min(...load) < 25_000 || Math.max(...load) > 100_000) wrong.push(`a load of ${Math.min(...load)} to ${Math.max(...load)} MW`);
+const states = run.states.reduce((a, s) => a + s.load[0], 0);
+if (Math.abs(states - load[0]) > 0.1 * load[0]) wrong.push(`the states need ${Math.round(states)} MW, the country ${load[0]}`);
 if (wrong.length) fail(`not uploaded: ${wrong.join('; ')}`);
 
 const local = join(ROOT, 'publish', 'local.json');
@@ -57,7 +59,7 @@ if (!existsSync(local)) fail('publish/local.json is missing');
 const { cli } = JSON.parse(readFileSync(local, 'utf8'));
 
 // The upload takes a folder whole: only what is new goes into it.
-const FILES = ['run.json', 'grid.json', 'units.json', 'energydatamodel.json'].filter((f) => existsSync(join(ROOT, 'out', f)));
+const FILES = ['run.json', 'grid.json', 'units.json', 'energydatamodel.json', 'municipalities.json', 'outlines.json'].filter((f) => existsSync(join(ROOT, 'out', f)));
 const RECORD = join(ROOT, 'cache', 'uploaded.json');
 const before = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : {};
 const now = Object.fromEntries(FILES.map((f) => [f, createHash('sha256').update(readFileSync(join(ROOT, 'out', f))).digest('hex')]));

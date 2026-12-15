@@ -11,7 +11,7 @@ New fields may be added without raising it.
   `measured` (null where not known yet) and `score` over the hours both hold. MW; `price` in EUR/MWh;
   `net` is net imports, so exports are negative.
 - `borders`: the same by neighbour, MW into Germany.
-- `states`: MW each state sends out, simulated only.
+- `states`: MW each state sends out (`net`) and needs (`load`, without the losses of the grid), simulated only.
 - `lines`: how full each line is, as base64 bytes (`LineLoads` in `src/types.ts`): a signed byte for each
   line of `grid.json` in its order, frame after frame, `everyHours` apart. A byte times `step` is percent of
   the line's rating; positive runs from the line's `from` to its `to`. `secure` is the percent an alternating
@@ -41,6 +41,15 @@ New fields may be added without raising it.
   operators publish it about five days late, so the newest hours are never of today.
 - `model`: what the model made by source in the days up to the run file's first hour, so that a page can lay
   it beside `out`. A day it did not run is null.
+
+**municipalities.json** and **outlines.json**, new when the data changes
+
+- `rows`: every municipality, largest first, as `columns` names it: official key, name, middle, people, km², MW of
+  solar, wind, biomass, hydro and batteries in service, wind turbines. The first two digits of the key are the state.
+- `outlines.json` holds their outlines in the same order, as base64 (`OutlinesFile` in `src/types.ts`, read by
+  `readOutlines` in `src/places.ts`). They are coarse: within about 400 m. For a map close up only.
+- There is no figure of what a single municipality uses or makes. A page can share a state's `load` by people, and a
+  source by MW and weather, and must call that an estimate. Show the credits: both licences ask for it.
 
 **energydatamodel.json**, new when the data changes
 

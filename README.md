@@ -34,6 +34,7 @@ seconds. `npm run serve` gives the page on this computer its files at `http://lo
 | `npm run calibrate` | Choose the forecast stations again and fit their wind (`config/wind.json`). |
 | `npm run loadshape` | Read the load curve of 2025 again (`config/load-2025.json`). |
 | `python src/wind-places.py <export.zip>` | Read every wind turbine of the register again (`data/plants/wind-places.json`). |
+| `python src/municipalities.py <export.zip> <DE_VG250.gpkg> <Auszug_GV.xlsx>` | Read every municipality again: people, plant, outline (`data/places`). |
 | `npm run seed` | How `data/` was first made. Not needed again. |
 
 ## Correct something
@@ -96,6 +97,7 @@ The weather of past hours is the newest forecast run that covers them, not a mea
 |---|---|---|
 | `data/grid` | © OpenStreetMap contributors, through PyPSA-Eur's prebuilt network v0.7 | ODbL 1.0 |
 | `data/plants` | Marktstammdatenregister, © Bundesnetzagentur | dl-de/by-2-0 |
+| `data/places` | Marktstammdatenregister, © Bundesnetzagentur; VG250, © BKG (2025), changed; Gemeindeverzeichnis, © Statistisches Bundesamt | dl-de/by-2-0 |
 | Forecasts | Deutscher Wetterdienst | free with credit |
 | `data/plants/biomass-months.json`, `config/load-2025.json` | Energy-Charts | CC BY 4.0 |
 | Units of the plants and their real output | Bundesnetzagentur, SMARD.de | CC BY 4.0 |

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'out');
-const FILES = new Set(['/run.json', '/grid.json', '/units.json', '/energydatamodel.json']);
+const FILES = new Set(['/run.json', '/grid.json', '/units.json', '/energydatamodel.json', '/municipalities.json', '/outlines.json']);
 const port = Number(process.env.PORT) || 4180;
 
 createServer(async (req, res) => {

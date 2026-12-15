@@ -16,6 +16,7 @@ import { engineVersion, isSimulated, ROOT } from './engine.ts';
 import { lineEnds, packLoads, shownLines } from './lines.ts';
 import { measured, score, type Hourly } from './measured.ts';
 import { readJson, writeWhole } from './net.ts';
+import { placesFiles } from './places.ts';
 import { readyOf } from './ready.ts';
 import { DAY, H, iso, layWindow } from './time.ts';
 import { EDITABLE, SERIES, type Dataset, type GridFile, type Pair, type RunFile, type Score, type SeriesKey } from './types.ts';
@@ -27,6 +28,7 @@ const CREDITS = [
   'Plants: Marktstammdatenregister, © Bundesnetzagentur (dl-de/by-2-0)',
   'Weather: Deutscher Wetterdienst; ERA5, Copernicus Climate Change Service',
   'Measured: Energy-Charts (CC BY 4.0); prices Bundesnetzagentur | SMARD.de',
+  'Municipalities: © BKG (2025) dl-de/by-2-0; © Statistisches Bundesamt',
 ];
 
 const offline = process.argv.includes('--offline');
@@ -88,13 +90,15 @@ const run: RunFile = {
   measuredUntil: last === undefined ? null : iso(last + H),
   series: Object.fromEntries(SERIES.map((k) => [k, pair(sim.series[k], m.series[k], k === 'price' ? 1 : 0)])) as RunFile['series'],
   borders: Object.fromEntries(Object.keys(sim.borders).map((k) => [k, pair(sim.borders[k], m.borders[k])])),
-  states: Object.entries(sim.states).map(([id, s]) => ({ id, net: line(s).map((v) => v ?? 0) })),
+  states: Object.entries(sim.states).map(([id, s]) => ({ id, net: line(s.net).map((v) => v ?? 0), load: line(s.load).map((v) => v ?? 0) })),
   lines: packLoads(sim.flows, data.lines),
   sky: bench.skyFrames(from, hours, shift),
 };
 writeWhole(join(ROOT, 'out', 'run.json'), JSON.stringify(run));
 writeNew('grid.json', gridFile(data, at));
 writeNew('energydatamodel.json', toEdm(data));
+const places = placesFiles(ROOT, at);
+if (places) for (const f of places) writeNew(`${f.kind}.json`, f);
 keepDay(from, Object.fromEntries(SERIES.map((k) => [k, run.series[k].model])));
 const units = await unitsFile(data, from, offline, ['Units and their output: Bundesnetzagentur | SMARD.de (CC BY 4.0)']);
 if (units) writeNew('units.json', units);
