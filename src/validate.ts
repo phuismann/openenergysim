@@ -17,6 +17,7 @@ for (let m = 0; m < 12; m++) {
   const mw = readBase(Date.UTC(2026, m, 15) / 1000).biomassMW;
   if (!(mw > 0 && mw < 10000)) out.push(`biomass-months.json has no sound value for month ${m + 1}`);
 }
+for (const p of base.windPlaces) if (p.length !== 8 || !p[0] || !(p[3] > 0) || !(p[4] >= 1)) out.push(`wind-places.json: ${JSON.stringify(p)} is not whole`);
 const corrections = readCorrections();
 for (const c of corrections) for (const p of problemsOf(c, base)) out.push(`corrections/${c.id}.json: ${p}`);
 if (!out.length) correct(base, corrections);

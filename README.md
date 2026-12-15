@@ -30,6 +30,7 @@ seconds. `npm run serve` gives the page on this computer its files at `http://lo
 | `npm test` / `npm run typecheck` | Tests and types. |
 | `npm run calibrate` | Choose the forecast stations again and fit their wind (`config/wind.json`). |
 | `npm run loadshape` | Read the load curve of 2025 again (`config/load-2025.json`). |
+| `python src/wind-places.py <export.zip>` | Read every wind turbine of the register again (`data/plants/wind-places.json`). |
 | `npm run seed` | How `data/` was first made. Not needed again. |
 
 ## Correct something

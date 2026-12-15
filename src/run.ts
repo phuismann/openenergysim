@@ -110,6 +110,7 @@ function gridFile(d: Dataset, generatedAt: string): GridFile {
       .filter((l) => !l.transformer)
       .map(({ transformer: _t, xpu: _x, path, ...l }) => ({ ...l, name: [names.get(l.from), names.get(l.to)].filter(Boolean).join(' – '), path: path.flat(), ...mark(l.id) })),
     plants: d.plants.map((p) => ({ ...p, simulated: isSimulated(p.fuel, p.state) && !notSimulated.includes(p.id), ...mark(p.id) })),
+    windPlaces: d.windPlaces,
     corrections: d.corrections,
   };
 }

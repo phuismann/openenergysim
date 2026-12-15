@@ -45,6 +45,9 @@ export interface Plant {
   state: string;
 }
 
+/** Wind turbines at one place: name, lon, lat, MW, how many, mean hub height and rotor (m, 0 unknown), 1 at sea. */
+export type WindPlace = [string, number, number, number, number, number, number, 0 | 1];
+
 export interface Correction {
   /** the file's name without .json */
   id: string;
@@ -65,6 +68,8 @@ export interface Dataset {
   installed: Record<string, number>;
   /** MW the biomass plants make on average in this month of the year: their fuel, not their engines, is the limit */
   biomassMW: number;
+  /** for the map; the simulation has its own turbines */
+  windPlaces: WindPlace[];
   corrections: Correction[];
   /** a hash of all of it */
   version: string;
@@ -109,6 +114,7 @@ export interface GridFile {
   stations: Omit<Station, 'district' | 'abroad'>[];
   lines: (Omit<Line, 'path' | 'transformer' | 'xpu'> & { name: string; path: number[]; corrected?: string[] })[];
   plants: (Plant & { simulated: boolean; corrected?: string[] })[];
+  windPlaces: WindPlace[];
   corrections: Correction[];
 }
 

@@ -21,6 +21,8 @@ New fields may be added without raising it.
 
 - `stations`, `lines`, `plants` with the corrections applied; `corrected` lists the corrections on each.
   A line's `path` is flat: lon, lat, lon, lat.
+- `windPlaces`: every place with wind turbines, as `[name, lon, lat, MW, turbines, hub height m, rotor m,
+  1 at sea]`. 0 where a height or rotor is not known. For drawing: the simulation has its own turbines.
 - `editable`: what may be corrected and in which range.
 - `suggestUrl`: an https address that takes `?title=` and `&body=`, such as a repository's
   `/issues/new`. Null while there is none. Set in `config/publish.json`.
