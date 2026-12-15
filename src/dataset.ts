@@ -39,7 +39,7 @@ export function readBase(at = Date.now() / 1000): Dataset {
     const [lon, lat] = f.geometry.coordinates as LngLat;
     return { ...f.properties, id: f.id, lon, lat } as Plant;
   });
-  return stamp({ stations, lines, plants, installed: p.installedMW, biomassMW: read('plants/biomass-months.json').monthsMW[new Date(at * 1000).getUTCMonth()], corrections: [], version: '' });
+  return stamp({ stations, lines, plants, installed: p.installedMW, biomassMW: read('plants/biomass-months.json').monthsMW[new Date(at * 1000).getUTCMonth()], windPlaces: read('plants/wind-places.json').places, corrections: [], version: '' });
 }
 
 function stamp(d: Dataset): Dataset {
