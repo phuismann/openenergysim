@@ -1,0 +1,118 @@
+/**
+ * One run: fetch the weather and what was measured, simulate yesterday to tomorrow on the
+ * corrected dataset, set it beside the measured hours, and write out/grid.json and out/run.json.
+ *
+ *   npm run run               with the network
+ *   npm run run -- --offline  on what the cache holds
+ *
+ * Meant to be started every quarter of an hour. It keeps the country's state by day, so a run is
+ * seconds; the first on a new dataset founds the country on 1 January and takes about a minute.
+ */
+import { join } from 'node:path';
+import { Bench, keepTuning, keptTuning, tune, windConfig, type Conditions } from './bench.ts';
+import { correct, readBase, readCorrections } from './dataset.ts';
+import { engineVersion, isSimulated, ROOT } from './engine.ts';
+import { measured, score, type Hourly } from './measured.ts';
+import { readJson, writeWhole } from './net.ts';
+import { DAY, H, iso, layWindow } from './time.ts';
+import { EDITABLE, SERIES, type Dataset, type GridFile, type Pair, type RunFile, type Score, type SeriesKey } from './types.ts';
+import { forecastRuns } from './weather.ts';
+
+const CREDITS = [
+  'Grid: © OpenStreetMap contributors (ODbL 1.0), through PyPSA-Eur',
+  'Plants: Marktstammdatenregister, © Bundesnetzagentur (dl-de/by-2-0)',
+  'Weather: Deutscher Wetterdienst; ERA5, Copernicus Climate Change Service',
+  'Measured: Energy-Charts (CC BY 4.0); prices Bundesnetzagentur | SMARD.de',
+];
+
+const offline = process.argv.includes('--offline');
+const t0 = performance.now();
+const config = readJson<{ suggestUrl: string | null }>(join(ROOT, 'config', 'publish.json')) ?? { suggestUrl: null };
+const base = readBase();
+const data = correct(base, readCorrections());
+
+// The day before yesterday tunes, yesterday is the first day shown, the end is two days from today.
+const now = Date.now() / 1000;
+const today = Math.floor(now / DAY) * DAY;
+const from = today - DAY;
+const tuneFrom = from - DAY;
+const { shift, to } = layWindow(tuneFrom, today + 2 * DAY);
+
+const runs = await forecastRuns(windConfig(), tuneFrom, offline);
+if (!runs.length) throw new Error('no forecast run: nothing to simulate under');
+const m = await measured(today - 8 * DAY, offline);
+const fetched = performance.now();
+
+const bench = await Bench.open();
+const { notSimulated } = bench.use(data, base);
+bench.setPrices(m, shift, tuneFrom, to);
+const before = keptTuning(data.version, from - DAY);
+const c: Conditions = { runs, shift, windFactor: before?.windFactor ?? 1, gas: before?.gasEurPerMWh ?? null };
+bench.set(c);
+const state = bench.stateAt(tuneFrom, shift, data.version);
+const covered = Math.max(tuneFrom, runs[0].from + H);
+let tuning = keptTuning(data.version, from);
+if (!tuning) {
+  tuning = tune(bench, state, c, m, covered, from);
+  if (tuning) keepTuning(data.version, from, tuning);
+}
+bench.set({ ...c, windFactor: tuning?.windFactor ?? c.windFactor, gas: tuning?.gasEurPerMWh ?? c.gas });
+const sim = bench.run(state, shift, from, to);
+Bench.forgetStates(today - 9 * DAY);
+
+const hours = Math.round((to - from) / H);
+const line = (s: Hourly, digits = 0): (number | null)[] =>
+  Array.from({ length: hours }, (_, i) => {
+    const v = s.get(from + i * H);
+    return v === undefined ? null : Math.round(v * 10 ** digits) / 10 ** digits;
+  });
+const pair = (a: Hourly, b: Hourly, digits = 0): Pair & { score: Score | null } => ({ model: line(a, digits), measured: line(b, digits), score: score(a, b, from, to) });
+const last = [...m.series.load.keys()].filter((h) => h < to).sort((a, b) => b - a)[0];
+const at = new Date().toISOString();
+
+const run: RunFile = {
+  contract: 1,
+  kind: 'run',
+  generatedAt: at,
+  gridVersion: data.version,
+  engine: engineVersion(),
+  forecastRun: runs.at(-1)!.issue,
+  tuning: tuning && { windFactor: tuning.windFactor, gasEurPerMWh: tuning.gasEurPerMWh, from: iso(tuning.from), to: iso(tuning.to) },
+  credits: CREDITS,
+  from: iso(from),
+  hours,
+  measuredUntil: last === undefined ? null : iso(last + H),
+  series: Object.fromEntries(SERIES.map((k) => [k, pair(sim.series[k], m.series[k], k === 'price' ? 1 : 0)])) as RunFile['series'],
+  borders: Object.fromEntries(Object.keys(sim.borders).map((k) => [k, pair(sim.borders[k], m.borders[k])])),
+  states: Object.entries(sim.states).map(([id, s]) => ({ id, net: line(s).map((v) => v ?? 0) })),
+};
+writeWhole(join(ROOT, 'out', 'run.json'), JSON.stringify(run));
+writeWhole(join(ROOT, 'out', 'grid.json'), JSON.stringify(gridFile(data, at)));
+
+/** The dataset as the page reads it: names on the lines, paths flat, what was corrected marked. */
+function gridFile(d: Dataset, generatedAt: string): GridFile {
+  const names = new Map(d.stations.map((s) => [s.id, s.name]));
+  const touched = new Map<string, string[]>();
+  for (const k of d.corrections) touched.set(k.target, [...(touched.get(k.target) ?? []), k.id]);
+  const mark = (id: string) => (touched.has(id) ? { corrected: touched.get(id) } : {});
+  return {
+    contract: 1,
+    kind: 'grid',
+    version: d.version,
+    generatedAt,
+    credits: CREDITS.slice(0, 2),
+    suggestUrl: config.suggestUrl,
+    editable: EDITABLE,
+    stations: d.stations.map(({ district: _d, abroad: _a, ...s }) => ({ ...s, ...mark(s.id) })),
+    lines: d.lines
+      .filter((l) => !l.transformer)
+      .map(({ transformer: _t, xpu: _x, path, ...l }) => ({ ...l, name: [names.get(l.from), names.get(l.to)].filter(Boolean).join(' – '), path: path.flat(), ...mark(l.id) })),
+    plants: d.plants.map((p) => ({ ...p, simulated: isSimulated(p.fuel, p.state) && !notSimulated.includes(p.id), ...mark(p.id) })),
+    corrections: d.corrections,
+  };
+}
+
+const s = (a: number, b: number) => `${((b - a) / 1000).toFixed(1)} s`;
+console.log(`${run.from} + ${hours} h, forecast ${run.forecastRun}, measured until ${run.measuredUntil}, dataset ${data.version} with ${data.corrections.length} corrections`);
+console.log(`tuning ${tuning ? `wind x${tuning.windFactor}, gas ${tuning.gasEurPerMWh} EUR/MWh` : 'none'}; fetched in ${s(t0, fetched)}, simulated in ${s(fetched, performance.now())}`);
+console.table(Object.fromEntries(SERIES.map((k: SeriesKey) => [k, run.series[k].score])));
