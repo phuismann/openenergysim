@@ -110,6 +110,23 @@ export interface GridFile {
   corrections: Correction[];
 }
 
+/**
+ * The wind and cloud the run was made under, on a net of rows by cols from the north-west corner.
+ * Each frame is rows x cols bytes, row by row from the north; the frames follow one another in base64.
+ */
+export interface SkyFrames {
+  north: number;
+  west: number;
+  /** degrees between two points of the net */
+  step: number;
+  rows: number;
+  cols: number;
+  /** towards the east and the north at 100 m: signed bytes of 0.5 m/s, a frame every `everyHours` from the run's first hour */
+  wind: { everyHours: number; frames: number; u: string; v: string };
+  /** unsigned bytes, 0 clear to 200 covered */
+  cloud: { everyHours: number; frames: number; cover: string };
+}
+
 export interface RunFile {
   contract: 1;
   kind: 'run';
@@ -132,4 +149,5 @@ export interface RunFile {
   borders: Record<string, Pair & { score: Score | null }>;
   /** MW a state sends out (positive) or takes in, as simulated */
   states: { id: string; net: number[] }[];
+  sky: SkyFrames;
 }

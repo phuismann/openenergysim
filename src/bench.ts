@@ -5,7 +5,7 @@ import { engineFile, engineVersion, loadEngine, putDataset, ROOT, type Engine } 
 import { CACHE, readJson, writeWhole } from './net.ts';
 import { BORDERS, type Hourly, type Measured } from './measured.ts';
 import { DAY, H, hourOf2025, iso, YEAR_START } from './time.ts';
-import type { Dataset, SeriesKey } from './types.ts';
+import type { Dataset, SeriesKey, SkyFrames } from './types.ts';
 import { Sky, type ForecastRun, type WindConfig } from './weather.ts';
 
 const STATES = join(CACHE, 'states');
@@ -58,6 +58,11 @@ export class Bench {
   set(c: Conditions): void {
     this.sky.lay(c.runs, c.shift, c.windFactor);
     this.E.ECONOMY_2025.fuelPath.gas.forEach((e: number[], i: number) => (e[1] = c.gas ?? this.gasBase[i]));
+  }
+
+  /** The weather now laid, for the page. */
+  skyFrames(from: number, hours: number, shift: number): SkyFrames {
+    return this.sky.frames(from, hours, shift);
   }
 
   /** The neighbours' real day-ahead prices; an hour not known yet repeats the day before. */

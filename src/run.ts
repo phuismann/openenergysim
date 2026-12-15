@@ -85,6 +85,7 @@ const run: RunFile = {
   series: Object.fromEntries(SERIES.map((k) => [k, pair(sim.series[k], m.series[k], k === 'price' ? 1 : 0)])) as RunFile['series'],
   borders: Object.fromEntries(Object.keys(sim.borders).map((k) => [k, pair(sim.borders[k], m.borders[k])])),
   states: Object.entries(sim.states).map(([id, s]) => ({ id, net: line(s).map((v) => v ?? 0) })),
+  sky: bench.skyFrames(from, hours, shift),
 };
 writeWhole(join(ROOT, 'out', 'run.json'), JSON.stringify(run));
 writeWhole(join(ROOT, 'out', 'grid.json'), JSON.stringify(gridFile(data, at)));
