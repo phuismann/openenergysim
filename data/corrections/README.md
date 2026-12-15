@@ -1,1 +1,1 @@
-One JSON file for each correction. See README.md, "Correct something".
+One JSON file for each correction. See [CONTRIBUTING.md](../../CONTRIBUTING.md).
