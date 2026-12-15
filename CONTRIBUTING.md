@@ -4,10 +4,9 @@ The most useful thing you can give is a correct value with a public source. You 
 
 ## Correct a value
 
-**On the map.** Open the grid model page, select a plant, a substation or a line, and select
-"Suggest a correction". Enter the value, the reason and the source. The page makes the JSON text
-below for you. Once this project has a public address (`config/publish.json`), the page opens an
-issue there with the text in it. Until then it copies the text.
+**On the map.** Open the [map](https://www.powerstate-game.com/live/germany), click a plant, a substation or a
+line, and press "Suggest a correction". Enter the value, the reason and the source. An issue opens here
+with the JSON text below in it. Press "Create" to send it. You need a GitHub account.
 
 **In the Energy Data Model.** For many values at once, or from your own tools. `energydatamodel.json` holds the
 whole grid and all plants in the open [Energy Data Model](https://www.energydatamodel.org/). Change it with the
@@ -33,8 +32,9 @@ line.extra["source"] = "https://..."
 json.dump(network.to_json(), open("changed.json", "w", encoding="utf-8"), ensure_ascii=False)
 ```
 
-`npm run import -- changed.json` then writes one correction for each element that differs, and refuses a value
-without a reason and a source. `--dry` only shows them.
+Attach the changed file to an issue. Or run `npm run import -- changed.json` yourself: it writes one correction
+for each element that differs, and refuses a value without a reason and a source (`--dry` only shows them). Then
+open a pull request with the files it wrote.
 
 | What | Class | Value that can be corrected |
 |---|---|---|
@@ -101,11 +101,12 @@ error is in the data: the rules of the model cause some of it.
 
 ## Change the code
 
-Read [README.md](README.md) first. Before a pull request: `npm run typecheck`, `npm test` and
+Read [README.md](README.md) first. The code is under the MIT licence, and so is what you add to it. Before a pull
+request: `npm run typecheck`, `npm test` and
 `npm run validate`. The engine is private, so without it you can run these three but not the
 simulation. A change to the two published files must keep to [contract/README.md](contract/README.md).
 
 ## Licences
 
-A correction to the grid is published under ODbL 1.0 with the rest of `data/grid`. A correction to a
-plant is published with the plants. Send only what you may give under these terms.
+The data keeps the terms of its sources: [data/LICENSE.md](data/LICENSE.md). A correction is published under those
+of the part it belongs to. Send only what you may give under them.

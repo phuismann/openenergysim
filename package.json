@@ -1,7 +1,9 @@
 {
-  "name": "germany-grid-model",
+  "name": "openenergysim",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "repository": "github:phuismann/openenergysim",
   "type": "module",
   "description": "Germany's transmission grid as open, correctable data, simulated against what was measured.",
   "engines": {
