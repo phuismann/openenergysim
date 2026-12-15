@@ -9,8 +9,46 @@ The most useful thing you can give is a correct value with a public source. You 
 below for you. Once this project has a public address (`config/publish.json`), the page opens an
 issue there with the text in it. Until then it copies the text.
 
+**In the Energy Data Model.** For many values at once, or from your own tools. `energydatamodel.json` holds the
+whole grid and all plants in the open [Energy Data Model](https://www.energydatamodel.org/). Change it with the
+model's Python library, or by hand, and send the changed file:
+
+```python
+import json
+import energydatamodel as edm
+import energydatamodel.battery, energydatamodel.grid, energydatamodel.hydro, energydatamodel.solar, energydatamodel.wind
+
+network = edm.grid.Network.from_json(json.load(open("energydatamodel.json", encoding="utf-8")))
+
+def every(element):
+    yield element
+    for member in getattr(element, "members", []):
+        yield from every(member)
+
+line = next(e for e in every(network) if e.extra.get("ref") == "L0216")
+line.capacity = 3580                           # MVA, all circuits together
+line.extra["reason"] = "The line was upgraded"
+line.extra["source"] = "https://..."
+
+json.dump(network.to_json(), open("changed.json", "w", encoding="utf-8"), ensure_ascii=False)
+```
+
+`npm run import -- changed.json` then writes one correction for each element that differs, and refuses a value
+without a reason and a source. `--dry` only shows them.
+
+| What | Class | Value that can be corrected |
+|---|---|---|
+| Line, direct current line | `Line`, `Link` | `capacity`, `extra.circuits`, `extra.length_km`, `extra.reactance_pu` |
+| Station | `JunctionPoint` | `name` |
+| Wind at sea, solar, hydro | `WindFarm`, `PVSystem`, `HydroPowerPlant` | `capacity`, `name` |
+| Battery | `Battery` | `max_discharge`, `name` |
+| Gas, coal, lignite, oil, waste, biomass | `NodeAsset` | `extra.capacity_mw`, `name` |
+
+The model has no class for a plant that burns something, so those are a `NodeAsset`. New elements cannot be
+brought in yet. The wind farms on land are read from the register whole and cannot be changed here.
+
 **As a file.** Add one file to `data/corrections/`, named after the date and the subject, for example
-`2027-01-power-datteln.json`, and open a pull request:
+`2027-01-10-power-datteln.json`, and open a pull request. Later dates win over earlier ones:
 
 ```json
 {

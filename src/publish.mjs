@@ -1,5 +1,5 @@
 /**
- * Run the model once and put its two files in the public store. Started every quarter of an hour
+ * Run the model once and put its files in the public store, those that changed since the last time. Started every quarter of an hour
  * (publish/task.ps1); `npm run publish` does it by hand. `-- --no-run` only uploads what is in out/.
  *
  * A run that fails or looks wrong is not uploaded: the page keeps the last good one, and says so
@@ -7,7 +7,8 @@
  * is kept here. publish/local.json says where the CLI is: {"cli": "<path to the supabase package's binary script>"}.
  */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,6 +44,10 @@ const wrong = [];
 if (run.gridVersion !== grid.version) wrong.push('the two files are of different datasets');
 if (run.hours < 24) wrong.push(`only ${run.hours} hours`);
 for (const [k, s] of Object.entries(run.series)) if (s.model.length !== run.hours || s.model.some((v) => !Number.isFinite(v))) wrong.push(`${k} has gaps`);
+const full = new Int8Array(new Uint8Array(Buffer.from(run.lines.load, 'base64')).buffer);
+if (full.length !== run.lines.frames * grid.lines.length) wrong.push('the line loads are not of this grid');
+const over = full.filter((v) => Math.abs(v) * run.lines.step > 100).length / full.length;
+if (!full.some((v) => v) || over > 0.02) wrong.push(`${Math.round(over * 100)} % of the line loads are over the rating`);
 const load = run.series.load.model;
 if (Math.min(...load) < 25_000 || Math.max(...load) > 100_000) wrong.push(`a load of ${Math.min(...load)} to ${Math.max(...load)} MW`);
 if (wrong.length) fail(`not uploaded: ${wrong.join('; ')}`);
@@ -50,6 +55,19 @@ if (wrong.length) fail(`not uploaded: ${wrong.join('; ')}`);
 const local = join(ROOT, 'publish', 'local.json');
 if (!existsSync(local)) fail('publish/local.json is missing');
 const { cli } = JSON.parse(readFileSync(local, 'utf8'));
+
+// The upload takes a folder whole: only what is new goes into it.
+const FILES = ['run.json', 'grid.json', 'units.json', 'energydatamodel.json'].filter((f) => existsSync(join(ROOT, 'out', f)));
+const RECORD = join(ROOT, 'cache', 'uploaded.json');
+const before = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : {};
+const now = Object.fromEntries(FILES.map((f) => [f, createHash('sha256').update(readFileSync(join(ROOT, 'out', f))).digest('hex')]));
+const fresh = FILES.filter((f) => now[f] !== before[f]);
+const folder = join(ROOT, 'cache', 'upload');
+rmSync(folder, { recursive: true, force: true });
+mkdirSync(folder, { recursive: true });
+for (const f of fresh) copyFileSync(join(ROOT, 'out', f), join(folder, f));
+
 const up = start([cli, 'seed', 'buckets', '--linked', '--workdir', join(ROOT, 'publish'), '--yes'], 3);
-if (!up.ok || !up.text.includes('grid-model/run.json')) fail(`the upload: ${up.text.slice(-800)}`);
-say(`ok: run of ${run.generatedAt}, measured until ${run.measuredUntil}, ${Math.round((Date.now() - began) / 1000)} s`);
+if (!up.ok || fresh.some((f) => !up.text.includes(`grid-model/${f}`))) fail(`the upload: ${up.text.slice(-800)}`);
+writeFileSync(RECORD, JSON.stringify(now));
+say(`ok: run of ${run.generatedAt}, measured until ${run.measuredUntil}, sent ${fresh.join(' ')}, ${Math.round((Date.now() - began) / 1000)} s`);

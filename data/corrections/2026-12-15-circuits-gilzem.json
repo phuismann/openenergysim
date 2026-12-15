@@ -1,0 +1,12 @@
+{
+  "target": "L0846",
+  "set": {
+    "circuits": 2,
+    "mva": 3396,
+    "xpu": 0.00044759
+  },
+  "reason": "Two circuits at 380 kV run here (Gilzem Ost and Uchtelfangen West). It was listed with one.",
+  "source": "https://www.openstreetmap.org/way/150801571",
+  "by": "",
+  "date": "2026-12-15"
+}

@@ -1,0 +1,30 @@
+{
+  "credit": "Bundesnetzagentur, Quartalsbericht Netzengpassmanagement, Viertes Quartal 2023, Tabelle 6: the most overloaded grid elements of the transmission grid, hours",
+  "source": "https://www.bundesnetzagentur.de/systemstudie",
+  "about": "The two lines to Poland and the one to France on the list are left out: they end outside the model. Places are near the substations, set by hand.",
+  "elements": [
+    {"name":"Dörpen West – Hanekenfähr","hours":5750,"from":[7.27,52.97],"to":[7.31,52.48]},
+    {"name":"Ovenstädt – Bechterdissen","hours":2438,"from":[8.98,52.43],"to":[8.63,51.98]},
+    {"name":"Neuenhagen – Vierraden","hours":2215,"from":[13.7,52.54],"to":[14.28,53.1]},
+    {"name":"Vierraden – Pasewalk","hours":2215,"from":[14.28,53.1],"to":[13.98,53.5]},
+    {"name":"St. Hülfe – Ganderkesee","hours":1860,"from":[8.41,52.62],"to":[8.56,53.01]},
+    {"name":"Dollern – Sottrum","hours":1488,"from":[9.53,53.54],"to":[9.23,53.12]},
+    {"name":"Sottrum – Landesbergen","hours":1233,"from":[9.23,53.12],"to":[9.13,52.56]},
+    {"name":"Würgassen – Bergshausen","hours":1191,"from":[9.39,51.64],"to":[9.5,51.26]},
+    {"name":"Bergshausen – Borken","hours":1139,"from":[9.5,51.26],"to":[9.28,51.04]},
+    {"name":"Großkrotzenburg – Urberach","hours":994,"from":[8.95,50.09],"to":[8.8,49.97]},
+    {"name":"Wahle – Stadorf","hours":922,"from":[10.37,52.29],"to":[10.5,53.02]},
+    {"name":"Grohnde – Bergshausen","hours":861,"from":[9.41,52.04],"to":[9.5,51.26]},
+    {"name":"Dipperz – Großkrotzenburg","hours":773,"from":[9.8,50.53],"to":[8.95,50.09]},
+    {"name":"Stadorf – Krümmel","hours":761,"from":[10.5,53.02],"to":[10.41,53.41]},
+    {"name":"Mecklar – Dipperz","hours":712,"from":[9.73,50.93],"to":[9.8,50.53]},
+    {"name":"Wahle – Mecklar","hours":671,"from":[10.37,52.29],"to":[9.73,50.93]},
+    {"name":"Borken – Gießen","hours":668,"from":[9.28,51.04],"to":[8.68,50.6]},
+    {"name":"Emscherbruch – Mengede","hours":658,"from":[7.14,51.57],"to":[7.38,51.57]},
+    {"name":"Gronau – Hanekenfähr","hours":645,"from":[7.05,52.2],"to":[7.31,52.48]},
+    {"name":"Bechterdissen – Gütersloh","hours":638,"from":[8.63,51.98],"to":[8.4,51.9]},
+    {"name":"Dollern – Elsfleth","hours":602,"from":[9.53,53.54],"to":[8.42,53.22]},
+    {"name":"Landesbergen – Ovenstädt","hours":577,"from":[9.13,52.56],"to":[8.98,52.43]},
+    {"name":"Helmstedt – Wolmirstedt","hours":458,"from":[11,52.22],"to":[11.62,52.25]}
+  ]
+}

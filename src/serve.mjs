@@ -1,11 +1,11 @@
-/** Serve out/ to a page on this computer: http://localhost:4180/run.json and /grid.json. `npm run serve` */
+/** Serve out/ to a page on this computer: http://localhost:4180/run.json and the others. `npm run serve` */
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'out');
-const FILES = new Set(['/run.json', '/grid.json']);
+const FILES = new Set(['/run.json', '/grid.json', '/units.json', '/energydatamodel.json']);
 const port = Number(process.env.PORT) || 4180;
 
 createServer(async (req, res) => {

@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { correct, problemsOf, readBase } from '../src/dataset.ts';
+import { fromEdm, toEdm, type EdmElement } from '../src/edm.ts';
 import { inside } from '../src/geo.ts';
+import { lineEnds, packLoads, shownLines } from '../src/lines.ts';
 import { hourly, score, type Hourly, type Measured } from '../src/measured.ts';
 import { readyOf } from '../src/ready.ts';
 import { DAY, H, hourOf2025, layWindow } from '../src/time.ts';
-import type { Correction } from '../src/types.ts';
+import type { Correction, Plant } from '../src/types.ts';
+import { plantOf } from '../src/units.ts';
 import { mapWind } from '../src/weather.ts';
 
 const T = (s: string) => Date.parse(s) / 1000;
@@ -55,6 +58,67 @@ test('the load curve is whole and of the country', () => {
     assert.equal(s[k].length, 12 * 96);
     assert.ok(s[k].every((v: number) => v > 30000 && v < 90000), k);
   }
+});
+
+test('the line loads keep their line, their way and their size', () => {
+  const shown = shownLines(base.lines);
+  const mw = Float64Array.from(base.lines, (l, i) => (i % 2 ? -0.7 : 0.35) * l.mva);
+  mw[shown[0]] = 9 * base.lines[shown[0]].mva;
+  const packed = packLoads([new Float64Array(base.lines.length), mw], base.lines);
+  const bytes = new Int8Array(new Uint8Array(Buffer.from(packed.load, 'base64')).buffer);
+  assert.equal(bytes.length, 2 * shown.length);
+  assert.ok(bytes.subarray(0, shown.length).every((v) => v === 0));
+  shown.slice(1).forEach((i, k) => assert.equal(bytes[shown.length + k + 1] * packed.step, i % 2 ? -70 : 35));
+  assert.equal(bytes[shown.length], 127, 'an impossible flow stays a byte');
+  assert.throws(() => packLoads([new Float64Array(base.lines.length).fill(NaN)], base.lines));
+});
+
+test('every line but a few is named after what it leads to', () => {
+  const ends = lineEnds(base);
+  const shown = shownLines(base.lines).map((i) => base.lines[i]);
+  const bare = shown.filter((l) => ends.get(l.id)!.ends.some((n, k) => !n && !ends.get(l.id)!.abroad?.[k]));
+  // Some end at a junction nothing else meets.
+  assert.ok(bare.length < shown.length * 0.04, `${bare.length} without a name`);
+  const abroad = new Set(base.stations.filter((s) => s.abroad).map((s) => s.id));
+  for (const l of shown) if (abroad.has(l.from)) assert.match(ends.get(l.id)!.abroad![0], /^[A-Z]{2}$/);
+});
+
+test('the dataset goes out in the Energy Data Model and a change comes back as a correction', () => {
+  const file = JSON.parse(JSON.stringify(toEdm(base))) as EdmElement;
+  const say = { reason: 'r', source: 's', date: '2026-12-15' };
+  assert.deepEqual(fromEdm(file, base, say), { corrections: [], added: 0 });
+  const all: EdmElement[] = [];
+  const walk = (e: EdmElement): void => void (all.push(e), e.members?.forEach(walk));
+  walk(file);
+  assert.equal(new Set(all.map((e) => e.id)).size, all.length, 'every id is its own');
+  const of = (ref: string) => all.find((e) => e.extra?.ref === ref)!;
+  const gas = base.plants.find((p) => p.fuel === 'gas')!;
+  const sun = base.plants.find((p) => p.fuel === 'solar')!;
+  of('L0216').capacity = 3580;
+  of('L0216').extra!.circuits = 3;
+  of(gas.id).extra!.capacity_mw = 123;
+  of(sun.id).capacity = 45;
+  of(sun.id).extra!.reason = 'own';
+  of('S0001').name = 'Elsewhere';
+  file.members![1].members!.push({ __type__: 'NodeAsset', id: 'x', name: 'new' });
+  const { corrections, added } = fromEdm(file, base, say);
+  assert.equal(added, 1);
+  assert.deepEqual(Object.fromEntries(corrections.map((c) => [c.target, c.set])), { L0216: { mva: 3580, circuits: 3 }, S0001: { name: 'Elsewhere' }, [gas.id]: { mw: 123 }, [sun.id]: { mw: 45 } });
+  assert.equal(corrections.find((c) => c.target === sun.id)!.reason, 'own');
+  for (const c of corrections) assert.deepEqual(problemsOf(c, base), []);
+});
+
+test('a unit finds its plant by place, source, letter and room', () => {
+  const p = (id: string, name: string, fuel: string, mw: number): Plant => ({ id, name, fuel, mw, lon: 10.7, lat: 50.5, state: 'DE-TH' });
+  const plants = [p('A', 'PSW Goldisthal PSS A', 'pumped', 263), p('B', 'PSW Goldisthal PSS B', 'pumped', 263), p('G', 'Neurath G', 'lignite', 1060), p('X', 'Somewhere', 'lignite', 900)];
+  const site = { name: 'Pumpspeicherkraftwerk Goldisthal', city: 'Goldisthal', coordinates: [50.5, 10.7] as [number, number] };
+  const unit = (name: string, resource: string, power: number) => plantOf(site, { name, resource, power }, plants, new Map())?.id;
+  assert.equal(unit('Block B', 'Pumpspeicher', 263), 'B');
+  assert.equal(unit('Neurath G', 'Braunkohle', 1060), 'G');
+  assert.equal(unit('Block 1', 'Erdgas', 400), undefined);
+  assert.equal(plantOf({ ...site, coordinates: [51.5, 10.7] }, { name: 'Block B', resource: 'Pumpspeicher', power: 263 }, plants, new Map()), null);
+  assert.equal(unit('Somewhere 1', 'Braunkohle', 450), 'X');
+  assert.equal(plantOf(site, { name: 'Somewhere 2', resource: 'Braunkohle', power: 450 }, plants, new Map([['X', 900]])), null, 'a full plant takes no more');
 });
 
 test('wrong corrections are refused', () => {
