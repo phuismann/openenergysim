@@ -33,7 +33,7 @@ const CREDITS = [
 
 const offline = process.argv.includes('--offline');
 const t0 = performance.now();
-const config = readJson<{ suggestUrl: string | null }>(join(ROOT, 'config', 'publish.json')) ?? { suggestUrl: null };
+const suggestUrl = await openAddress(readJson<{ suggestUrl: string | null }>(join(ROOT, 'config', 'publish.json'))?.suggestUrl ?? null);
 // The day before yesterday tunes, yesterday is the first day shown, the end is two days from today.
 const now = Date.now() / 1000;
 const today = Math.floor(now / DAY) * DAY;
@@ -103,6 +103,18 @@ keepDay(from, Object.fromEntries(SERIES.map((k) => [k, run.series[k].model])));
 const units = await unitsFile(data, from, offline, ['Units and their output: Bundesnetzagentur | SMARD.de (CC BY 4.0)']);
 if (units) writeNew('units.json', units);
 
+/**
+ * Where a page sends suggestions, once anyone can open it: while the project is private its address leads
+ * a reader to an error. Not known (no network, a busy server): as in the last run.
+ */
+async function openAddress(url: string | null): Promise<string | null> {
+  if (!url) return null;
+  const was = readJson<GridFile>(join(ROOT, 'out', 'grid.json'))?.suggestUrl ?? null;
+  if (offline) return was;
+  const res = await fetch(url.replace(/\/issues\/new.*$/, ''), { method: 'HEAD', signal: AbortSignal.timeout(8_000) }).catch(() => null);
+  return res?.ok ? url : res?.status === 404 ? null : was;
+}
+
 /** Write a file only when more than the time of writing is new, so that nothing is uploaded twice. */
 function writeNew(name: string, file: object): void {
   const path = join(ROOT, 'out', name);
@@ -123,7 +135,7 @@ function gridFile(d: Dataset, generatedAt: string): GridFile {
     version: d.version,
     generatedAt,
     credits: CREDITS.slice(0, 2),
-    suggestUrl: config.suggestUrl,
+    suggestUrl,
     editable: EDITABLE,
     stations: d.stations.map(({ district: _d, abroad: _a, ...s }) => ({ ...s, ...mark(s.id) })),
     lines: shownLines(d.lines)

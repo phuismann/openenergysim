@@ -1,69 +1,60 @@
-# Germany grid model
+# Open Energy Sim
 
-Germany's transmission grid and power plants as open data that anyone can correct, run on
-Powerstate's engine and compared hour by hour with what was measured.
+Germany's power grid as open data that anyone can correct: every 220 and 380 kV line, the power plants, the
+wind turbines, and what each municipality has of its own. A simulation runs on it every 15 minutes, from
+yesterday to tomorrow, and is set beside what was really measured.
 
-This project makes the data. The Powerstate site only draws it: it reads the files in `out/`, described in
-[contract/README.md](contract/README.md). The grid and the plants are there in the open
-[Energy Data Model](https://www.energydatamodel.org/) too.
-
-## Set up
-
-```
-npm install
-npm run engine -- --src=<a Powerstate checkout that has src/largescale>
-npm run run
-npm run serve
-```
-
-`npm run engine` bundles the engine into `engine/dist`. The engine is private and git-ignored.
-The first run takes about seven minutes, because the price source allows two calls a minute. Later runs take
-seconds. `npm run serve` gives the page on this computer its files at `http://localhost:4180`.
-
-## Commands
-
-| Command | What it does |
-|---|---|
-| `npm run run` | Fetch, simulate, compare, write `out/`. Start it every 15 minutes. `-- --offline` uses the cache. |
-| `npm run import -- <file> --reason="..." --source="..."` | Take a changed `energydatamodel.json` back in, as corrections. |
-| `npm run publish` | Run and upload the files that changed to the public store. `publish/task.ps1` starts it every 15 minutes on Windows; the log is `cache/publish.log`. |
-| `npm run check -- <file>` | Run the same days with and without one correction and print both errors. |
-| `npm run lines` | Set the model's line loads beside the regulator's list of overloaded lines. |
-| `npm run validate` | Check `data/` without the engine or the network. |
-| `npm test` / `npm run typecheck` | Tests and types. |
-| `npm run calibrate` | Choose the forecast stations again and fit their wind (`config/wind.json`). |
-| `npm run loadshape` | Read the load curve of 2025 again (`config/load-2025.json`). |
-| `python src/wind-places.py <export.zip>` | Read every wind turbine of the register again (`data/plants/wind-places.json`). |
-| `python src/municipalities.py <export.zip> <DE_VG250.gpkg> <Auszug_GV.xlsx>` | Read every municipality again: people, plant, outline (`data/places`). |
-| `npm run seed` | How `data/` was first made. Not needed again. |
+**[See it run](https://www.powerstate-game.com/live/germany)** ·
+**[How it works](https://www.powerstate-game.com/live/germany/how-it-works)** ·
+[auf Deutsch](https://www.powerstate-game.com/de/live/deutschland)
 
 ## Correct something
 
-The full guide, with where to find the right values: [CONTRIBUTING.md](CONTRIBUTING.md).
+A correct value with a public source is the most useful thing you can give. You need no code for it.
 
-Add one file to `data/corrections/`, for example `2027-01-10-rating-moers.json`:
+- **On the [map](https://www.powerstate-game.com/live/germany):** click a plant, a line or a substation and press
+  "Suggest a correction". An issue opens here with your value in it.
+- **Many values at once:** change the whole model with Python, in the open
+  [Energy Data Model](https://www.energydatamodel.org/) format.
+- **As a file:** add one to [data/corrections](data/corrections) and open a pull request.
 
-```json
-{
-  "target": "L0001",
-  "set": { "mva": 1790 },
-  "reason": "The line was upgraded in 2025",
-  "source": "https://...",
-  "by": "your name",
-  "date": "2027-01-10"
-}
+[CONTRIBUTING.md](CONTRIBUTING.md) says how, and where the right values are.
+
+## What is here
+
+| Folder | What is in it |
+|---|---|
+| `data/grid` | 809 substations and junctions, 1,216 lines, cables and transformers (GeoJSON) |
+| `data/plants` | 1,422 plants and stores, every place with wind turbines, biomass by month |
+| `data/places` | 10,752 municipalities: people, solar, wind, biomass, hydro and batteries, and their outlines |
+| `data/corrections` | What was corrected, each with its reason and its source |
+| `data/official` | The lines the operators found overloaded most often, to check the line loads against |
+| `src` | Everything around the simulation: weather, measured values, comparison, export, checks |
+| `contract` | The files that come out of it, for anyone who wants to build on them |
+
+The newest results can be read from anywhere, without a key:
+[run](https://github.com/phuismann/openenergysim/releases/download/data/run.json),
+[grid](https://github.com/phuismann/openenergysim/releases/download/data/grid.json),
+[plant units](https://github.com/phuismann/openenergysim/releases/download/data/units.json),
+[municipalities](https://github.com/phuismann/openenergysim/releases/download/data/municipalities.json),
+[Energy Data Model](https://github.com/phuismann/openenergysim/releases/download/data/energydatamodel.json).
+[contract/README.md](contract/README.md) describes them. An API to get, correct and add data is planned.
+
+## The engine is not here
+
+The simulation runs on the engine of [Powerstate](https://www.powerstate-game.com), an energy tycoon game. That
+engine is private. Without it you can use and correct all of the data, check your changes and work on
+everything in `src`, but not make a run yourself:
+
+```
+npm install
+npm run validate      # is the data whole, and every correction in its range?
+npm test
+npm run typecheck
 ```
 
-| Target | What can be corrected |
-|---|---|
-| `L0001` a line | `mva`, `circuits`, `km`, `xpu` |
-| `S0001` a substation | `name` |
-| `P0001` a plant | `mw`, `name` |
-
-`mva` is the rating of all circuits together, so a corrected `circuits` needs its `mva` and `xpu` too.
-The base files are never edited by hand, so each correction keeps its reason and its source.
-`npm run check` says whether the totals come closer. That is a hint, not a verdict: a true
-correction can make the totals worse where it uncovers another error.
+A pull request is checked the same way. Once a correction is merged, the next run uses it, and the map marks it
+with its reason.
 
 ## How a run works
 
@@ -89,19 +80,36 @@ The weather of past hours is the newest forecast run that covers them, not a mea
   loads of single lines are not public. The pattern can be checked against the lines the operators found
   overloaded most often (`npm run lines`). A single short line can be wrong, and some are: a district's
   power enters at all its substations, not at the real one.
-- Plants at sea, oil plants and "other" are on the map but not in the simulation.
+- **Not a measurement of single municipalities.** What one needs is shared from its state's load by people, so a
+  town with heavy industry comes out too low.
+- Plants at sea, oil plants and "other" are on the map, but a change to them does not change the simulation.
 
-## Sources and licences
+## Commands
 
-| Data | Source | Licence |
-|---|---|---|
-| `data/grid` | © OpenStreetMap contributors, through PyPSA-Eur's prebuilt network v0.7 | ODbL 1.0 |
-| `data/plants` | Marktstammdatenregister, © Bundesnetzagentur | dl-de/by-2-0 |
-| `data/places` | Marktstammdatenregister, © Bundesnetzagentur; VG250, © BKG (2025), changed; Gemeindeverzeichnis, © Statistisches Bundesamt | dl-de/by-2-0 |
-| Forecasts | Deutscher Wetterdienst | free with credit |
-| `data/plants/biomass-months.json`, `config/load-2025.json` | Energy-Charts | CC BY 4.0 |
-| Units of the plants and their real output | Bundesnetzagentur, SMARD.de | CC BY 4.0 |
-| `data/official/overloaded-2023-q4.json` | Bundesnetzagentur, Quartalsbericht Netzengpassmanagement Q4 2023; places by this project | named with credit |
-| Measured values | Energy-Charts; prices Bundesnetzagentur, SMARD.de | CC BY 4.0 |
+| Command | What it does |
+|---|---|
+| `npm run validate` | Check `data/` without the engine or the network. |
+| `npm test` / `npm run typecheck` | Tests and types. |
+| `npm run import -- <file> --reason="..." --source="..."` | Take a changed `energydatamodel.json` back in, as corrections. |
+| `python src/wind-places.py <export.zip>` | Read every wind turbine of the register again (`data/plants/wind-places.json`). |
+| `python src/municipalities.py <export.zip> <DE_VG250.gpkg> <Auszug_GV.xlsx>` | Read every municipality again: people, plant, outline (`data/places`). |
 
-`data/grid` and everything derived from it stays under ODbL 1.0. The code has no licence yet.
+These need the engine:
+
+| Command | What it does |
+|---|---|
+| `npm run engine -- --src=<a Powerstate checkout that has src/largescale>` | Bundle the engine into `engine/dist`, which is git-ignored. |
+| `npm run run` | Fetch, simulate, compare, write `out/`. The first run takes about seven minutes, because the price source allows two calls a minute. Later ones take seconds. `-- --offline` uses the cache. |
+| `npm run serve` | Give the page on this computer its files at `http://localhost:4180`. |
+| `npm run check -- <file>` | Run the same days with and without one correction and print both errors. |
+| `npm run lines` | Set the model's line loads beside the regulator's list of overloaded lines. |
+| `npm run publish` | Run and upload the files that changed. `publish/task.ps1` starts it every 15 minutes on Windows. |
+| `npm run calibrate` | Choose the forecast stations again and fit their wind (`config/wind.json`). |
+| `npm run loadshape` | Read the load curve of 2025 again (`config/load-2025.json`). |
+| `npm run seed` | How `data/` was first made. Not needed again. |
+
+## Licences
+
+The code is under the [MIT licence](LICENSE). The data keeps the terms of its sources, which
+[data/LICENSE.md](data/LICENSE.md) lists: the grid is under ODbL 1.0, because it comes from OpenStreetMap, and the
+rest asks for credit.
