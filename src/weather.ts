@@ -12,6 +12,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import type { Engine } from './engine.ts';
 import { CACHE, download, pool, readJson, writeWhole } from './net.ts';
 import { DAY, H, hourOf2025 } from './time.ts';
+import type { SkyFrames } from './types.ts';
 
 const MOS = 'https://opendata.dwd.de/weather/local_forecasts/mos/MOSMIX_L/single_stations';
 const DIR = join(CACHE, 'mosmix');
@@ -152,6 +153,22 @@ export class Sky {
   lay(runs: ForecastRun[], shift: number, windFactor: number): void {
     for (const f of ARRAYS) this.era[f].set(this.base[f]);
     for (const r of runs) this.layOne(r, shift, windFactor);
+  }
+
+  /** What lies in the field from a real hour on, as the published file holds it. */
+  frames(from: number, hours: number, shift: number): SkyFrames {
+    const { era } = this;
+    const first = hourOf2025(from, shift);
+    const cut = (arr: Int8Array | Uint8Array, every: number) => {
+      const a = first / every;
+      if (!Number.isInteger(a)) throw new Error(`the run's first hour is not on a ${every} hour frame`);
+      // One frame past the end, where there is one, so the last hours have something to move towards.
+      const b = Math.min(arr.length / era.cells, a + Math.ceil(hours / every) + 1);
+      return { everyHours: every, frames: b - a, bytes: Buffer.from(arr.slice(a * era.cells, b * era.cells).buffer).toString('base64') };
+    };
+    const { bytes: u, ...wind } = cut(era.u, era.windStep);
+    const { bytes: cover, ...cloud } = cut(era.cloud, era.slowStep);
+    return { north: era.north, west: era.west, step: era.step, rows: era.rows, cols: era.cols, wind: { ...wind, u, v: cut(era.v, era.windStep).bytes }, cloud: { ...cloud, cover } };
   }
 
   /** The nearest four stations, weighed by inverse distance squared. */
