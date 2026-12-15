@@ -180,6 +180,35 @@ export interface UnitsFile {
   model: { from: string; hours: number; series: Partial<Record<SeriesKey, (number | null)[]>> };
 }
 
+/** [official key, name, lon, lat, people, km2, MW of solar, wind, biomass, hydro and batteries, wind turbines] */
+export type Municipality = [string, string, number, number, number, number, number, number, number, number, number, number];
+
+export interface MunicipalitiesFile {
+  contract: 1;
+  kind: 'municipalities';
+  generatedAt: string;
+  credits: string[];
+  columns: string[];
+  /** largest first */
+  rows: Municipality[];
+}
+
+/** The outlines of the municipalities, in the order of their table. */
+export interface OutlinesFile {
+  contract: 1;
+  kind: 'outlines';
+  generatedAt: string;
+  credits: string[];
+  /** degrees in one step of a point */
+  step: number;
+  count: number;
+  /**
+   * Base64 of zigzag varints. For each municipality: how many rings, then for each ring how many points and
+   * the points, lon and lat in steps: the first as it is, each next as its step from the one before.
+   */
+  data: string;
+}
+
 export interface RunFile {
   contract: 1;
   kind: 'run';
@@ -200,8 +229,8 @@ export interface RunFile {
   series: Record<SeriesKey, Pair & { score: Score | null }>;
   /** MW into Germany, by neighbour */
   borders: Record<string, Pair & { score: Score | null }>;
-  /** MW a state sends out (positive) or takes in, as simulated */
-  states: { id: string; net: number[] }[];
+  /** MW a state sends out (positive) or takes in, and what it needs, as simulated */
+  states: { id: string; net: number[]; load: number[] }[];
   lines: LineLoads;
   sky: SkyFrames;
 }

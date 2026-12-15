@@ -17,7 +17,7 @@ const FUELS = ['wind', 'solar', 'lignite', 'coal', 'gas', 'biomass', 'hydro'] as
 export interface Simulated {
   series: Record<SeriesKey, Hourly>;
   borders: Record<string, Hourly>;
-  states: Record<string, Hourly>;
+  states: Record<string, { net: Hourly; load: Hourly }>;
   /** every `LINES_EVERY` hours from the first: MW on each line of the dataset, positive from its `from` to its `to` */
   flows: Float64Array[];
 }
@@ -158,6 +158,7 @@ export class Bench {
       for (const r of snap.regions) {
         for (const [f, v] of Object.entries(r.byFuel)) put(f, (v as number) * real);
         put(r.id, r.np * real);
+        put(`load ${r.id}`, r.demand * real);
       }
       for (const n of snap.neighbours) if (border.has(n.id)) put(`border ${border.get(n.id)}`, n.np * real);
     }
@@ -170,7 +171,7 @@ export class Bench {
         ...(Object.fromEntries(FUELS.map((f) => [f, line(f)])) as Record<(typeof FUELS)[number], Hourly>),
       },
       borders: Object.fromEntries(Object.keys(BORDERS).map((id) => [id, line(`border ${id}`)])),
-      states: Object.fromEntries(this.E.GERMANY.regions.map((r: { id: string }) => [r.id, line(r.id)])),
+      states: Object.fromEntries(this.E.GERMANY.regions.map((r: { id: string }) => [r.id, { net: line(r.id), load: line(`load ${r.id}`) }])),
       flows: flows.map((f) => f.mw.map((v) => v / f.n)),
     };
   }

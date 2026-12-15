@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { correct, problemsOf, readBase } from '../src/dataset.ts';
 import { fromEdm, toEdm, type EdmElement } from '../src/edm.ts';
 import { inside } from '../src/geo.ts';
 import { lineEnds, packLoads, shownLines } from '../src/lines.ts';
 import { hourly, score, type Hourly, type Measured } from '../src/measured.ts';
+import { placesFiles, readOutlines } from '../src/places.ts';
 import { readyOf } from '../src/ready.ts';
 import { DAY, H, hourOf2025, layWindow } from '../src/time.ts';
 import type { Correction, Plant } from '../src/types.ts';
@@ -50,6 +52,25 @@ test('what the plants can do is read before the hours shown, never from them', (
   const m = { series: { lignite: line(9000, 99), coal: line(5000, 99999), gas: line(8000, 1) }, rest: line(5000, 0) } as unknown as Measured;
   assert.deepEqual(readyOf(m, until), { lignite: 9023, coal: 5023, gas: 8023, gasLeast: 8000, rest: 5012 });
   assert.equal(readyOf(m, until - 6 * DAY), null, 'two days are too few');
+});
+
+test('every municipality has people, plant of a likely size, and its middle inside its outline', () => {
+  const [table, outlines] = placesFiles(fileURLToPath(new URL('..', import.meta.url)), '')!;
+  const sum = (i: number) => table.rows.reduce((a, r) => a + (r[i] as number), 0);
+  assert.ok(table.rows.length > 10_000 && table.rows.length < 11_500, `${table.rows.length}`);
+  assert.ok(sum(4) > 82e6 && sum(4) < 86e6, `${sum(4)} people`);
+  assert.ok(sum(6) > 95_000 && sum(6) < 160_000, `${sum(6)} MW of solar`);
+  assert.ok(sum(7) > 60_000 && sum(7) < 100_000, `${sum(7)} MW of wind`);
+  assert.equal(new Set(table.rows.map((r) => r[0])).size, table.rows.length);
+  const shapes = [...readOutlines(outlines)];
+  assert.equal(shapes.length, table.rows.length);
+  let outside = 0;
+  shapes.forEach((rings, i) => {
+    const [, name, lon, lat] = table.rows[i];
+    assert.ok(rings.length, name);
+    if (!rings.some((r) => inside([r], lon, lat))) outside++;
+  });
+  assert.ok(outside < 100, `${outside} middles outside`);
 });
 
 test('the load curve is whole and of the country', () => {
