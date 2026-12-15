@@ -33,6 +33,12 @@ test('a correction changes its target only, and the version', () => {
   assert.notEqual(d.version, base.version);
 });
 
+test('biomass follows the month, and the version with it', () => {
+  const [july, december] = [readBase(T('2026-07-15T00:00Z')), readBase(T('2026-12-15T00:00Z'))];
+  assert.ok(july.biomassMW < december.biomassMW);
+  assert.notEqual(july.version, december.version);
+});
+
 test('wrong corrections are refused', () => {
   assert.deepEqual(problemsOf(fix({}), base), []);
   for (const x of [{ target: 'L9999' }, { target: 'X1' }, { set: {} }, { set: { mva: -5 } }, { set: { mva: '2000' } }, { set: { from: 'S0003' } }, { set: { constructor: 1 } }, { reason: ' ' }, { source: '' }, { date: 'today' }, { set: { circuits: 1.5 } }])

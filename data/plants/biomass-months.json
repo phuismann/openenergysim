@@ -1,0 +1,5 @@
+{
+  "about": "Mean output of Germany's biomass plants by calendar month, January first, MW: whole months from January 2025 to November 2026",
+  "source": "Energy-Charts (CC BY 4.0), public net generation",
+  "monthsMW": [ 4429, 4447, 4276, 4107, 3909, 3737, 3578, 3668, 3790, 4118, 4286, 4418 ]
+}

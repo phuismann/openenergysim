@@ -60,9 +60,11 @@ correction can make the totals worse where it uncovers another error.
 
 1. Fetch DWD's point forecasts (330 stations) and lay them over the engine's 2025 weather.
 2. Fetch measured power, border trade and day-ahead prices from Energy-Charts.
-3. Set two values on the day before the first hour shown: a wind factor and a gas price. The hours
+3. Hold the biomass plants to what they make in that month of the year
+   (`data/plants/biomass-months.json`). Their fuel is the limit, not their installed power.
+4. Set two values on the day before the first hour shown: a wind factor and a gas price. The hours
    shown are never used for it.
-4. Simulate yesterday to tomorrow in steps of 15 minutes and write the hours.
+5. Simulate yesterday to tomorrow in steps of 15 minutes and write the hours.
 
 The weather of past hours is the newest forecast run that covers them, not a measurement.
 
@@ -80,6 +82,7 @@ The weather of past hours is the newest forecast run that covers them, not a mea
 | `data/grid` | © OpenStreetMap contributors, through PyPSA-Eur's prebuilt network v0.7 | ODbL 1.0 |
 | `data/plants` | Marktstammdatenregister, © Bundesnetzagentur | dl-de/by-2-0 |
 | Forecasts | Deutscher Wetterdienst | free with credit |
+| `data/plants/biomass-months.json` | Energy-Charts | CC BY 4.0 |
 | Measured values | Energy-Charts; prices Bundesnetzagentur, SMARD.de | CC BY 4.0 |
 
 `data/grid` and everything derived from it stays under ODbL 1.0. The code has no licence yet.

@@ -63,6 +63,8 @@ export interface Dataset {
   plants: Plant[];
   /** Germany's installed MW by fuel on the register, the small units too */
   installed: Record<string, number>;
+  /** MW the biomass plants make on average in this month of the year: their fuel, not their engines, is the limit */
+  biomassMW: number;
   corrections: Correction[];
   /** a hash of all of it */
   version: string;
