@@ -1,0 +1,29 @@
+{
+  "name": "germany-grid-model",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Germany's transmission grid as open, correctable data, simulated against what was measured.",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "engine": "node engine/build.mjs",
+    "seed": "node --experimental-strip-types --no-warnings src/seed.ts",
+    "calibrate": "node --experimental-strip-types --no-warnings src/calibrate.ts",
+    "run": "node --experimental-strip-types --no-warnings src/run.ts",
+    "check": "node --experimental-strip-types --no-warnings src/check.ts",
+    "validate": "node --experimental-strip-types --no-warnings src/validate.ts",
+    "serve": "node src/serve.mjs",
+    "test": "node --experimental-strip-types --no-warnings --test test/*.test.ts",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

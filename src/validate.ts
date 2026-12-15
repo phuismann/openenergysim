@@ -1,0 +1,20 @@
+/** Check data/ without the engine: what a pull request can run. `npm run validate` */
+import { correct, problemsOf, readBase, readCorrections } from './dataset.ts';
+
+const base = readBase();
+const out: string[] = [];
+const stations = new Set(base.stations.map((s) => s.id));
+const ids = new Set<string>();
+for (const x of [...base.stations, ...base.lines, ...base.plants]) {
+  if (ids.has(x.id)) out.push(`${x.id} is there twice`);
+  ids.add(x.id);
+}
+for (const l of base.lines) {
+  if (!stations.has(l.from) || !stations.has(l.to)) out.push(`${l.id} ends at a station that does not exist`);
+  if (!(l.mva > 0) || !(l.hvdc || l.xpu > 0)) out.push(`${l.id} has no rating or no reactance`);
+}
+const corrections = readCorrections();
+for (const c of corrections) for (const p of problemsOf(c, base)) out.push(`corrections/${c.id}.json: ${p}`);
+if (!out.length) correct(base, corrections);
+console.log(out.length ? out.join('\n') : `${base.stations.length} stations, ${base.lines.length} lines, ${base.plants.length} plants and ${corrections.length} corrections are fine`);
+process.exitCode = out.length ? 1 : 0;

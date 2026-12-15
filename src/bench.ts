@@ -1,0 +1,193 @@
+/** The country on the bench: one dataset, the sky, the neighbours' prices, and runs hour by hour. */
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { engineFile, engineVersion, loadEngine, putDataset, ROOT, type Engine } from './engine.ts';
+import { CACHE, readJson, writeWhole } from './net.ts';
+import { BORDERS, type Hourly, type Measured } from './measured.ts';
+import { DAY, H, hourOf2025, iso, YEAR_START } from './time.ts';
+import type { Dataset, SeriesKey } from './types.ts';
+import { Sky, type ForecastRun, type WindConfig } from './weather.ts';
+
+const STATES = join(CACHE, 'states');
+/** The compared series that are one of the model's fuels under the same name. */
+const FUELS = ['wind', 'solar', 'lignite', 'coal', 'gas', 'biomass', 'hydro'] as const;
+
+export interface Simulated {
+  series: Record<SeriesKey, Hourly>;
+  borders: Record<string, Hourly>;
+  states: Record<string, Hourly>;
+}
+
+export interface Conditions {
+  runs: ForecastRun[];
+  shift: number;
+  windFactor: number;
+  /** EUR/MWh, or null for the engine's own */
+  gas: number | null;
+}
+
+export const windConfig = (): WindConfig => JSON.parse(readFileSync(join(ROOT, 'config', 'wind.json'), 'utf8'));
+const stateKey = (dataset: string, shift: number) => `${engineVersion().replace('+', '-')}_${dataset}_${shift / DAY}_`;
+
+export class Bench {
+  private readonly E: Engine;
+  private readonly sky: Sky;
+  private readonly dap: Engine;
+  private readonly gasBase: number[];
+  private readonly priceBase: Map<string, Float64Array>;
+
+  private constructor(E: Engine) {
+    this.E = E;
+    const era = E.Era5Field.parse(engineFile('era5-2025.bin'));
+    E.setEra5(era);
+    this.sky = new Sky(era, windConfig());
+    this.dap = E.DayAheadPrices.parse(engineFile('prices-2025.bin'));
+    E.setDayAheadPrices(this.dap);
+    this.gasBase = E.ECONOMY_2025.fuelPath.gas.map((e: number[]) => e[1]);
+    this.priceBase = new Map(this.dap.zones.map((z: string) => [z, this.dap.series(z).slice()]));
+  }
+
+  static async open(): Promise<Bench> {
+    return new Bench(await loadEngine());
+  }
+
+  use(d: Dataset, base: Dataset): { notSimulated: string[] } {
+    return putDataset(this.E, d, base);
+  }
+
+  set(c: Conditions): void {
+    this.sky.lay(c.runs, c.shift, c.windFactor);
+    this.E.ECONOMY_2025.fuelPath.gas.forEach((e: number[], i: number) => (e[1] = c.gas ?? this.gasBase[i]));
+  }
+
+  /** The neighbours' real day-ahead prices; an hour not known yet repeats the day before. */
+  setPrices(m: Measured, shift: number, from: number, to: number): void {
+    for (const z of this.dap.zones as string[]) {
+      const s = this.dap.series(z);
+      s.set(this.priceBase.get(z)!);
+      const real = m.prices[z];
+      if (!real?.size) continue;
+      // Laid by the engine's own rule for a price's hour.
+      const hs = [...real.keys()].sort((a, b) => a - b);
+      const laid = this.E.campaignHoursOf(hs.map((h) => h - shift), hs.map((h) => real.get(h)!));
+      const a = Math.max(24, Math.floor(hourOf2025(from, shift)));
+      const b = Math.min(s.length, Math.ceil(hourOf2025(to, shift)) + 2);
+      for (let h = a; h < b; h++) s[h] = Number.isFinite(laid[h]) ? laid[h] : s[h - 24];
+    }
+  }
+
+  private minute(unix: number, shift: number): number {
+    return Math.ceil((hourOf2025(unix, shift) * 60 + this.E.UTC_LAG_MIN) / 15) * 15;
+  }
+
+  private open(json: string): Engine {
+    const co = this.E.campaignOf(this.E.GERMANY, JSON.parse(json));
+    if (!co) throw new Error('the kept state does not open');
+    return co;
+  }
+
+  /**
+   * The country as it stands at `at`, as a string: kept from before, or stepped on from the
+   * latest kept state before it, or from 1 January (under a minute). Set the conditions first.
+   */
+  stateAt(at: number, shift: number, dataset: string): string {
+    const file = (t: number) => join(STATES, `${stateKey(dataset, shift)}${iso(t).slice(0, 10)}.json`);
+    if (existsSync(file(at))) return readFileSync(file(at), 'utf8');
+    let co: Engine = null;
+    for (let t = at - DAY; t >= at - 8 * DAY && !co; t -= DAY) if (existsSync(file(t))) co = this.open(readFileSync(file(t), 'utf8'));
+    co ??= this.E.foundCampaign(this.E.GERMANY);
+    const end = this.minute(at, shift);
+    while (co.clock < end) co.step(15);
+    const json = this.E.campaignToJson(co);
+    writeWhole(file(at), json);
+    return json;
+  }
+
+  /** Days with a kept state for this dataset, oldest first. */
+  static keptDays(dataset: string, shift: number): number[] {
+    if (!existsSync(STATES)) return [];
+    const key = stateKey(dataset, shift);
+    return readdirSync(STATES)
+      .filter((f) => f.startsWith(key) && f.endsWith('.json'))
+      .map((f) => Date.parse(f.slice(key.length, -5)) / 1000)
+      .sort((a, b) => a - b);
+  }
+
+  static forgetStates(before: number): void {
+    if (!existsSync(STATES)) return;
+    for (const f of readdirSync(STATES)) if (Date.parse(f.slice(-15, -5)) / 1000 < before) rmSync(join(STATES, f));
+  }
+
+  /** Run from a state to `to`, keeping the hours from `from` on, at real scale. */
+  run(state: string, shift: number, from: number, to: number): Simulated {
+    const co = this.open(state);
+    const real = 1 / this.E.NATIONAL_SCALE;
+    const acc = new Map<number, { n: number; v: Record<string, number> }>();
+    const end = this.minute(to, shift);
+    const border = new Map(Object.entries(BORDERS).flatMap(([id, b]) => b.market.map((m) => [m, id] as const)));
+    while (co.clock < end) {
+      co.step(15);
+      const mid = YEAR_START + (co.clock - 7.5 - this.E.UTC_LAG_MIN) * 60 + shift;
+      const hour = Math.floor(mid / H) * H;
+      if (hour < from || hour >= to) continue;
+      const snap = co.snapshot();
+      const e = acc.get(hour) ?? { n: 0, v: {} };
+      acc.set(hour, e);
+      e.n++;
+      const put = (k: string, v: number) => (e.v[k] = (e.v[k] ?? 0) + v);
+      const losses = co.regions.reduce((a: number, r: Engine) => a + (r.last?.losses ?? 0), 0);
+      put('load', (snap.totals.demand + losses) * real);
+      put('net', (snap.totals.imports - snap.totals.exports) * real);
+      put('price', snap.totals.price);
+      for (const r of snap.regions) {
+        for (const [f, v] of Object.entries(r.byFuel)) put(f, (v as number) * real);
+        put(r.id, r.np * real);
+      }
+      for (const n of snap.neighbours) if (border.has(n.id)) put(`border ${border.get(n.id)}`, n.np * real);
+    }
+    const line = (key: string): Hourly => new Map([...acc].map(([h, e]) => [h, (e.v[key] ?? 0) / e.n]));
+    return {
+      series: {
+        load: line('load'),
+        net: line('net'),
+        price: line('price'),
+        ...(Object.fromEntries(FUELS.map((f) => [f, line(f)])) as Record<(typeof FUELS)[number], Hourly>),
+      },
+      borders: Object.fromEntries(Object.keys(BORDERS).map((id) => [id, line(`border ${id}`)])),
+      states: Object.fromEntries(this.E.GERMANY.regions.map((r: { id: string }) => [r.id, line(r.id)])),
+    };
+  }
+}
+
+/** What a day's tuning found, kept so a run every quarter hour does not repeat it. */
+export interface Tuning {
+  windFactor: number;
+  gasEurPerMWh: number | null;
+  from: number;
+  to: number;
+}
+
+/** The wind factor and gas price that meet what was measured in [from, to), or null with under ten hours. */
+export function tune(b: Bench, state: string, c: Conditions, m: Measured, from: number, to: number): Tuning | null {
+  const hs: number[] = [];
+  for (let h = from; h < to; h += H) if (m.series.wind.has(h) && m.series.price.has(h)) hs.push(h);
+  if (hs.length < 10) return null;
+  const mean = (s: Hourly) => hs.reduce((a, h) => a + s.get(h)!, 0) / hs.length;
+  const seek = (lo: number, hi: number, key: SeriesKey, at: (x: number) => Conditions): number => {
+    const goal = mean(m.series[key]);
+    for (let i = 0; i < 8; i++) {
+      const x = (lo + hi) / 2;
+      b.set(at(x));
+      if (mean(b.run(state, c.shift, from, to).series[key]) < goal) lo = x;
+      else hi = x;
+    }
+    return (lo + hi) / 2;
+  };
+  const windFactor = Math.round(seek(0.6, 2, 'wind', (x) => ({ ...c, windFactor: x })) * 1000) / 1000;
+  const gasEurPerMWh = Math.round(seek(10, 120, 'price', (x) => ({ ...c, windFactor, gas: x })) * 10) / 10;
+  return { windFactor, gasEurPerMWh, from, to };
+}
+
+const tuningFile = (dataset: string, day: number) => join(CACHE, 'tuning', `${engineVersion().replace('+', '-')}_${dataset}_${iso(day).slice(0, 10)}.json`);
+export const keptTuning = (dataset: string, day: number) => readJson<Tuning>(tuningFile(dataset, day));
+export const keepTuning = (dataset: string, day: number, t: Tuning) => writeWhole(tuningFile(dataset, day), JSON.stringify(t));

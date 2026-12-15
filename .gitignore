@@ -1,0 +1,8 @@
+node_modules/
+# Powerstate's engine is built from its own private repository and never committed here
+engine/dist/
+engine/local.json
+# downloads, kept states and the published files are made again by a run
+cache/
+out/
+*.log
