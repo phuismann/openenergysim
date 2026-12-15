@@ -11,11 +11,22 @@ New fields may be added without raising it.
   `measured` (null where not known yet) and `score` over the hours both hold. MW; `price` in EUR/MWh;
   `net` is net imports, so exports are negative.
 - `borders`: the same by neighbour, MW into Germany.
-- `states`: MW each state sends out (`net`) and needs (`load`, without the losses of the grid), simulated only.
+- `states`: MW each state sends out (`net`), needs (`load`, without the losses of the grid) and makes of each source
+  (`made`), simulated only. `installed` is the MW of each source that stands there, the farms at sea with the state
+  they feed. A plant's share of its state's `made` is an estimate, and a page must call it one.
 - `lines`: how full each line is, as base64 bytes (`LineLoads` in `src/types.ts`): a signed byte for each
   line of `grid.json` in its order, frame after frame, `everyHours` apart. A byte times `step` is percent of
   the line's rating; positive runs from the line's `from` to its `to`. `secure` is the percent an alternating
   current line is held to. Simulated only, and never to be shown as measured.
+- `relief`: what the model does so that no line is too full (`Relief` in `src/types.ts`). Simulated only.
+  - `places`: the districts and states that the lists below count in, as `[NUTS 3 code or state, name, lon, lat]`.
+  - `held`: curtailment. For each hour three numbers a place, the largest first: its place in `places`, MW of wind and
+    sun held back there, and percent of what they could make. Added up it is all that the model curtails.
+  - `plans`: one every `everyHours`, the first for the run's first hour. `lines` are those that would be over `secure`
+    without the plan, how full they would be, and who takes most off them. `swaps` says who makes less and who makes
+    as many MW more in its place: `held` (wind and sun), `plants` or `border` (trade with a neighbour). `moved` and
+    `borders` are the sums by place and by neighbour.
+  - The grid has 220 and 380 kV only, so a bottleneck in a smaller line is not in it.
 - `sky`: the wind at 100 m and the cloud the run was made under, as base64 bytes (`SkyFrames` in
   `src/types.ts`). The wind is the model's input, so it carries the tuned wind factor.
 - `tuning`: the two values set on the day before, and from which hours. Null if there were too few.
@@ -26,7 +37,10 @@ New fields may be added without raising it.
 - `stations`, `lines`, `plants` with the corrections applied; `corrected` lists the corrections on each.
   A line's `path` is flat: lon, lat, lon, lat.
 - `windPlaces`: every place with wind turbines, as `[name, lon, lat, MW, turbines, hub height m, rotor m,
-  1 at sea]`. 0 where a height or rotor is not known. For drawing: the simulation has its own turbines.
+  1 at sea, district]`. 0 where a height or rotor is not known. For drawing: the simulation has its own turbines.
+- `districts`: `[NUTS 3 code, name, lon, lat, official key, MW of solar on roofs and in small parks]`. A plant's
+  `district` and the last value of a wind place count in this list, -1 at sea. The official key is the first five
+  digits of the keys in `municipalities.json`. A farm at sea has `feeds` instead: the state it sends its power to.
 - A line's `ends` are the names of what it leads to, its `name` the two together. `abroad` holds the
   country's code for an end outside Germany.
 - `editable`: what may be corrected and in which range.

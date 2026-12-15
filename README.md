@@ -26,7 +26,7 @@ A correct value with a public source is the most useful thing you can give. You 
 |---|---|
 | `data/grid` | 809 substations and junctions, 1,216 lines, cables and transformers (GeoJSON) |
 | `data/plants` | 1,422 plants and stores, every place with wind turbines, biomass by month |
-| `data/places` | 10,752 municipalities: people, solar, wind, biomass, hydro and batteries, and their outlines |
+| `data/places` | 10,752 municipalities: people, solar, wind, biomass, hydro and batteries, and their outlines. The 400 districts |
 | `data/corrections` | What was corrected, each with its reason and its source |
 | `data/official` | The lines the operators found overloaded most often, to check the line loads against |
 | `src` | Everything around the simulation: weather, measured values, comparison, export, checks |
@@ -69,6 +69,9 @@ with its reason.
 5. Set two values on the day before the first hour shown: a wind factor and a gas price. The hours
    shown are never used for it.
 6. Simulate yesterday to tomorrow in steps of 15 minutes and write the hours.
+7. Write down what was done for full lines (`src/relief.ts`). Every second hour the engine compares the market's plan
+   with the lines. Where one would be over 70 % of its rating, it curtails wind and sun before it or lets a plant make
+   less, and another place makes more.
 
 The weather of past hours is the newest forecast run that covers them, not a measurement.
 
@@ -80,6 +83,8 @@ The weather of past hours is the newest forecast run that covers them, not a mea
   loads of single lines are not public. The pattern can be checked against the lines the operators found
   overloaded most often (`npm run lines`). A single short line can be wrong, and some are: a district's
   power enters at all its substations, not at the real one.
+- **Not all curtailment.** The grid has 220 and 380 kV only. What is held back for a smaller line is not in it, and one
+  wrong line can hold back wind for no reason. The regulator's quarterly reports have the real sums.
 - **Not a measurement of single municipalities.** What one needs is shared from its state's load by people, so a
   town with heavy industry comes out too low.
 - Plants at sea, oil plants and "other" are on the map, but a change to them does not change the simulation.
@@ -93,6 +98,7 @@ The weather of past hours is the newest forecast run that covers them, not a mea
 | `npm run import -- <file> --reason="..." --source="..."` | Take a changed `energydatamodel.json` back in, as corrections. |
 | `python src/wind-places.py <export.zip>` | Read every wind turbine of the register again (`data/plants/wind-places.json`). |
 | `python src/municipalities.py <export.zip> <DE_VG250.gpkg> <Auszug_GV.xlsx>` | Read every municipality again: people, plant, outline (`data/places`). |
+| `python src/districts.py <vg250.zip>` | Read the districts again, and which of them each plant lies in (`data/places/districts.json`). Needed after a new `data/plants`. |
 
 These need the engine:
 

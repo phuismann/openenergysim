@@ -3,12 +3,14 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { correct, problemsOf, readBase } from '../src/dataset.ts';
+import { installedByState, landsIn, readDistricts, smallSolar } from '../src/districts.ts';
 import { fromEdm, toEdm, type EdmElement } from '../src/edm.ts';
 import { inside } from '../src/geo.ts';
 import { lineEnds, packLoads, shownLines } from '../src/lines.ts';
 import { hourly, score, type Hourly, type Measured } from '../src/measured.ts';
 import { placesFiles, readOutlines } from '../src/places.ts';
 import { readyOf } from '../src/ready.ts';
+import { pair, share } from '../src/relief.ts';
 import { DAY, H, hourOf2025, layWindow } from '../src/time.ts';
 import type { Correction, Plant } from '../src/types.ts';
 import { plantOf } from '../src/units.ts';
@@ -71,6 +73,45 @@ test('every municipality has people, plant of a likely size, and its middle insi
     if (!rings.some((r) => inside([r], lon, lat))) outside++;
   });
   assert.ok(outside < 100, `${outside} middles outside`);
+});
+
+test('every plant has its district, and what stands in the states adds up to the country', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const districts = readDistricts(root);
+  assert.equal(districts.rows.length, 400);
+  const codes = districts.rows.flatMap((d) => d[4]);
+  assert.equal(new Set(codes).size, codes.length, 'a code belongs to one district');
+  const of = (name: string) => districts.rows[districts.plants[base.plants.find((p) => p.name === name)!.id]][1];
+  assert.deepEqual([of('Grosskraftwerk Mannheim'), of('Boxberg')], ['Mannheim', 'Görlitz']);
+  const at = base.windPlaces.findIndex((p) => p[0] === 'Reußenköge');
+  assert.equal(districts.rows[districts.windPlaces[at]][1], 'Nordfriesland');
+  const states = Object.values(installedByState(root, base));
+  const sum = (k: 'wind' | 'solar' | 'gas' | 'lignite') => states.reduce((a, s) => a + (s[k] ?? 0), 0);
+  assert.equal(states.length, 16);
+  assert.ok(Math.abs(sum('gas') - base.installed.gas) < 20 && Math.abs(sum('lignite') - base.installed.lignite) < 20);
+  assert.ok(sum('wind') > 70_000 && sum('solar') > 95_000);
+  const parks = base.plants.filter((p) => p.fuel === 'solar').map((p): [number, number] => [districts.plants[p.id], p.mw]);
+  const roofs = smallSolar(root, districts.rows, parks).reduce((a, v) => a + v, 0);
+  assert.ok(Math.abs(roofs + parks.reduce((a, p) => a + p[1], 0) - sum('solar')) < sum('solar') * 0.01, 'roofs and parks together are all solar');
+  assert.deepEqual([landsIn({ lon: 13.2, lat: 55 }), landsIn({ lon: 7.7, lat: 54.5 }), landsIn({ lon: 6.3, lat: 54.4 })], ['DE-MV', 'DE-SH', 'DE-NI']);
+});
+
+test('what a state holds back is shared out whole: first as the lines ask, the rest by what is left', () => {
+  const close = (a: number[], b: number[]) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, `${a} against ${b}`));
+  close(share(100, [60, 0, 40], [200, 50, 80]), [60, 0, 40]);
+  close(share(50, [60, 0, 40], [200, 50, 80]), [30, 0, 20]);
+  close(share(130, [60, 0, 0], [100, 60, 0]), [88, 42, 0]);
+  close(share(10, [0, 0], [0, 0]), [5, 5]);
+});
+
+test('who steps in for whom follows from the sums and the pairs that were tried', () => {
+  const at = (list: { from: number; to: number; mw: number }[], from: number, to: number) => Math.round(list.find((p) => p.from === from && p.to === to)?.mw ?? 0);
+  // 0 and 1 make 100 and 50 less, 2 and 3 make 120 and 30 more; 1 was only tried with 2.
+  const one = pair([-100, -50, 120, 30], [[0, 2], [1, 2], [0, 3]]);
+  assert.deepEqual([at(one, 0, 2), at(one, 0, 3), at(one, 1, 2)], [70, 30, 50]);
+  // A pair that was tried and not made: the lever did not change.
+  assert.deepEqual(pair([-10, 0, 10], [[1, 2], [0, 2]]).map((p) => [p.from, p.to]), [[0, 2]]);
+  assert.deepEqual(pair([0, 0], []), []);
 });
 
 test('the load curve is whole and of the country', () => {
@@ -140,6 +181,14 @@ test('a unit finds its plant by place, source, letter and room', () => {
   assert.equal(plantOf({ ...site, coordinates: [51.5, 10.7] }, { name: 'Block B', resource: 'Pumpspeicher', power: 263 }, plants, new Map()), null);
   assert.equal(unit('Somewhere 1', 'Braunkohle', 450), 'X');
   assert.equal(plantOf(site, { name: 'Somewhere 2', resource: 'Braunkohle', power: 450 }, plants, new Map([['X', 900]])), null, 'a full plant takes no more');
+});
+
+test('a line at another voltage joins the stations of that voltage', () => {
+  const set = { kv: 380, from: 'S0575', to: 'S0528', circuits: 2, mva: 3396, xpu: 0.0004 };
+  const d = correct(base, [fix({ target: 'L0004', set })]);
+  const l = d.lines.find((x) => x.id === 'L0004')!;
+  assert.deepEqual([l.kv, l.from, l.to], [380, 'S0575', 'S0528']);
+  for (const part of [{ kv: 380 }, { from: 'S0575', to: 'S0528' }, { ...set, to: 'S0007' }, { ...set, to: 'S0575' }, { ...set, kv: 220 }]) assert.ok(problemsOf(fix({ target: 'L0004', set: part as Correction['set'] }), base).length, JSON.stringify(part));
 });
 
 test('wrong corrections are refused', () => {

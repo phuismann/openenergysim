@@ -52,6 +52,11 @@ const load = run.series.load.model;
 if (Math.min(...load) < 25_000 || Math.max(...load) > 100_000) wrong.push(`a load of ${Math.min(...load)} to ${Math.max(...load)} MW`);
 const states = run.states.reduce((a, s) => a + s.load[0], 0);
 if (Math.abs(states - load[0]) > 0.1 * load[0]) wrong.push(`the states need ${Math.round(states)} MW, the country ${load[0]}`);
+const { relief } = run;
+const held = relief.held.map((list) => list.filter((_, i) => i % 3 === 1).reduce((a, mw) => a + mw, 0));
+if (held.length !== run.hours || relief.plans.length !== Math.ceil(run.hours / relief.everyHours)) wrong.push('what is held back has gaps');
+// More than half of the wind and sun of an hour was never held back.
+if (held.some((mw, h) => !(mw <= 1000 + run.series.wind.model[h] + run.series.solar.model[h]))) wrong.push(`${Math.max(...held)} MW are held back`);
 if (wrong.length) fail(`not uploaded: ${wrong.join('; ')}`);
 
 const local = join(ROOT, 'publish', 'local.json');

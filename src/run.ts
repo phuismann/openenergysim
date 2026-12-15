@@ -11,6 +11,7 @@
 import { join } from 'node:path';
 import { Bench, keepTuning, keptTuning, tune, windConfig, type Conditions } from './bench.ts';
 import { correct, readBase, readCorrections } from './dataset.ts';
+import { installedByState, landsIn, readDistricts, smallSolar } from './districts.ts';
 import { toEdm } from './edm.ts';
 import { engineVersion, isSimulated, ROOT } from './engine.ts';
 import { lineEnds, packLoads, shownLines } from './lines.ts';
@@ -19,7 +20,7 @@ import { readJson, writeWhole } from './net.ts';
 import { placesFiles } from './places.ts';
 import { readyOf } from './ready.ts';
 import { DAY, H, iso, layWindow } from './time.ts';
-import { EDITABLE, SERIES, type Dataset, type GridFile, type Pair, type RunFile, type Score, type SeriesKey } from './types.ts';
+import { EDITABLE, SERIES, SOURCES, type Dataset, type GridFile, type Pair, type Plant, type RunFile, type Score, type SeriesKey } from './types.ts';
 import { keepDay, unitsFile } from './units.ts';
 import { forecastRuns } from './weather.ts';
 
@@ -63,7 +64,8 @@ if (!tuning) {
   if (tuning) keepTuning(data.version, from, tuning);
 }
 bench.set({ ...c, windFactor: tuning?.windFactor ?? c.windFactor, gas: tuning?.gasEurPerMWh ?? c.gas });
-const sim = bench.run(state, shift, from, to);
+const districts = readDistricts(ROOT);
+const sim = bench.run(state, shift, from, to, { lines: data.lines, districts: districts.rows });
 Bench.forgetStates(today - 9 * DAY);
 
 const hours = Math.round((to - from) / H);
@@ -75,6 +77,7 @@ const line = (s: Hourly, digits = 0): (number | null)[] =>
 const pair = (a: Hourly, b: Hourly, digits = 0): Pair & { score: Score | null } => ({ model: line(a, digits), measured: line(b, digits), score: score(a, b, from, to) });
 const last = [...m.series.load.keys()].filter((h) => h < to).sort((a, b) => b - a)[0];
 const at = new Date().toISOString();
+const installed = installedByState(ROOT, data);
 
 const run: RunFile = {
   contract: 1,
@@ -90,8 +93,13 @@ const run: RunFile = {
   measuredUntil: last === undefined ? null : iso(last + H),
   series: Object.fromEntries(SERIES.map((k) => [k, pair(sim.series[k], m.series[k], k === 'price' ? 1 : 0)])) as RunFile['series'],
   borders: Object.fromEntries(Object.keys(sim.borders).map((k) => [k, pair(sim.borders[k], m.borders[k])])),
-  states: Object.entries(sim.states).map(([id, s]) => ({ id, net: line(s.net).map((v) => v ?? 0), load: line(s.load).map((v) => v ?? 0) })),
+  states: Object.entries(sim.states).map(([id, s]) => {
+    const whole = (x: Hourly) => line(x).map((v) => v ?? 0);
+    const made = SOURCES.map((k) => [k, whole(s.made[k])] as const).filter(([, mw]) => mw.some((v) => v > 0));
+    return { id, net: whole(s.net), load: whole(s.load), made: Object.fromEntries(made), installed: installed[id] };
+  }),
   lines: packLoads(sim.flows, data.lines),
+  relief: sim.relief!.pack(hours, shownLines(data.lines)),
   sky: bench.skyFrames(from, hours, shift),
 };
 writeWhole(join(ROOT, 'out', 'run.json'), JSON.stringify(run));
@@ -129,6 +137,8 @@ function gridFile(d: Dataset, generatedAt: string): GridFile {
   const touched = new Map<string, string[]>();
   for (const k of d.corrections) touched.set(k.target, [...(touched.get(k.target) ?? []), k.id]);
   const mark = (id: string) => (touched.has(id) ? { corrected: touched.get(id) } : {});
+  const home = (p: Plant) => (p.fuel === 'offshore' ? { feeds: landsIn(p) } : { district: districts.plants[p.id] });
+  const roofs = smallSolar(ROOT, districts.rows, d.plants.flatMap((p) => (p.fuel === 'solar' ? [[districts.plants[p.id], p.mw]] : [])));
   return {
     contract: 1,
     kind: 'grid',
@@ -141,8 +151,9 @@ function gridFile(d: Dataset, generatedAt: string): GridFile {
     lines: shownLines(d.lines)
       .map((i) => d.lines[i])
       .map(({ transformer: _t, xpu: _x, path, ...l }) => ({ ...l, name: ends.get(l.id)!.ends.filter(Boolean).join(' – '), ...ends.get(l.id)!, path: path.flat(), ...mark(l.id) })),
-    plants: d.plants.map((p) => ({ ...p, simulated: isSimulated(p.fuel, p.state) && !notSimulated.includes(p.id), ...mark(p.id) })),
-    windPlaces: d.windPlaces,
+    plants: d.plants.map((p) => ({ ...p, simulated: isSimulated(p.fuel, p.state) && !notSimulated.includes(p.id), ...home(p), ...mark(p.id) })),
+    windPlaces: d.windPlaces.map((p, i) => [...p, districts.windPlaces[i]]),
+    districts: districts.rows.map(([key, name, lon, lat, codes], i) => [codes[0], name, lon, lat, key, roofs[i]]),
     corrections: d.corrections,
   };
 }

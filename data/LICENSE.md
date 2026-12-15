@@ -7,7 +7,7 @@ Each part keeps the terms of its source. If you use it, give the credit in the s
 | `grid` and every correction to it | © OpenStreetMap contributors, through PyPSA-Eur's prebuilt network v0.7 | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | `plants` and every correction to them | Marktstammdatenregister, © Bundesnetzagentur, changed | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
 | `places`: people | © Statistisches Bundesamt, Gemeindeverzeichnis, 31 December 2024 | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
-| `places`: outlines and middles | © [BKG](https://www.bkg.bund.de) (2025), VG250, changed | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
+| `places`: outlines, middles and districts | © [BKG](https://www.bkg.bund.de) (2025), VG250, changed | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
 | `places`: solar, wind, biomass, hydro, batteries | Marktstammdatenregister, © Bundesnetzagentur, changed | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
 | `plants/biomass-months.json` and `config/load-2025.json` | Energy-Charts, Fraunhofer ISE | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | `config/wind.json` | Deutscher Wetterdienst; Copernicus Climate Change Service (ERA5), changed | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
