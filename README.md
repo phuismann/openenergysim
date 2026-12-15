@@ -32,6 +32,8 @@ seconds. `npm run serve` gives the page on this computer its files at `http://lo
 
 ## Correct something
 
+The full guide, with where to find the right values: [CONTRIBUTING.md](CONTRIBUTING.md).
+
 Add one file to `data/corrections/`, for example `2027-01-rating-moers.json`:
 
 ```json
