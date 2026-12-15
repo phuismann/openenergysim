@@ -46,6 +46,9 @@ export const isSimulated = (fuel: string, state: string): boolean => !!state && 
  * data/grid, not its own copy. A state's plant is the engine's calibrated fleet, moved by what
  * the corrections changed: a corrected MW counts at the share of its fuel the engine holds
  * available (its model's MW over the register's).
+ *
+ * Biomass first comes down to what it makes in the month. The engine holds its whole installed
+ * power ready whenever the price pays, but a biogas plant has engines for more than its gas.
  */
 export function putDataset(E: Engine, d: Dataset, base: Dataset): { notSimulated: string[] } {
   const index = new Map(d.stations.map((s, i) => [s.id, i]));
@@ -58,6 +61,8 @@ export function putDataset(E: Engine, d: Dataset, base: Dataset): { notSimulated
   const models = structuredClone(pristine);
   const national = (kinds: string[]): number =>
     models.reduce((a, m) => a + m.firm.reduce((s: number, f: unknown[]) => s + (kinds.includes(f[3] as string) ? (f[1] as number) : 0), 0) + m.weather.reduce((s: number, w: unknown[]) => s + (kinds.includes(w[9] as string) ? (w[5] as number) : 0), 0), 0);
+  const biomass = (d.biomassMW * E.NATIONAL_SCALE) / national(MODEL_KINDS.biomass);
+  for (const m of models) for (const f of m.firm) if (MODEL_KINDS.biomass.includes(f[3])) f[1] *= biomass;
   const was = new Map(base.plants.map((p) => [p.id, p.mw]));
   const notSimulated: string[] = [];
   for (const p of d.plants) {

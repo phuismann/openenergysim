@@ -13,6 +13,10 @@ for (const l of base.lines) {
   if (!stations.has(l.from) || !stations.has(l.to)) out.push(`${l.id} ends at a station that does not exist`);
   if (!(l.mva > 0) || !(l.hvdc || l.xpu > 0)) out.push(`${l.id} has no rating or no reactance`);
 }
+for (let m = 0; m < 12; m++) {
+  const mw = readBase(Date.UTC(2026, m, 15) / 1000).biomassMW;
+  if (!(mw > 0 && mw < 10000)) out.push(`biomass-months.json has no sound value for month ${m + 1}`);
+}
 const corrections = readCorrections();
 for (const c of corrections) for (const p of problemsOf(c, base)) out.push(`corrections/${c.id}.json: ${p}`);
 if (!out.length) correct(base, corrections);

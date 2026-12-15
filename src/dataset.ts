@@ -27,8 +27,8 @@ export function readCorrections(): Correction[] {
   return readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => readCorrection(join(dir, f)));
 }
 
-/** The dataset before any correction. */
-export function readBase(): Dataset {
+/** The dataset before any correction, as it stands in the month of `at`. */
+export function readBase(at = Date.now() / 1000): Dataset {
   const stations: Station[] = read('grid/stations.geojson').features.map((f: Feature) => {
     const [lon, lat] = f.geometry.coordinates as LngLat;
     return { ...f.properties, id: f.id, lon, lat } as Station;
@@ -39,7 +39,7 @@ export function readBase(): Dataset {
     const [lon, lat] = f.geometry.coordinates as LngLat;
     return { ...f.properties, id: f.id, lon, lat } as Plant;
   });
-  return stamp({ stations, lines, plants, installed: p.installedMW, corrections: [], version: '' });
+  return stamp({ stations, lines, plants, installed: p.installedMW, biomassMW: read('plants/biomass-months.json').monthsMW[new Date(at * 1000).getUTCMonth()], corrections: [], version: '' });
 }
 
 function stamp(d: Dataset): Dataset {

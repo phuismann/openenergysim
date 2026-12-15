@@ -28,14 +28,13 @@ const CREDITS = [
 const offline = process.argv.includes('--offline');
 const t0 = performance.now();
 const config = readJson<{ suggestUrl: string | null }>(join(ROOT, 'config', 'publish.json')) ?? { suggestUrl: null };
-const base = readBase();
-const data = correct(base, readCorrections());
-
 // The day before yesterday tunes, yesterday is the first day shown, the end is two days from today.
 const now = Date.now() / 1000;
 const today = Math.floor(now / DAY) * DAY;
 const from = today - DAY;
 const tuneFrom = from - DAY;
+const base = readBase(from);
+const data = correct(base, readCorrections());
 const { shift, to } = layWindow(tuneFrom, today + 2 * DAY);
 
 const runs = await forecastRuns(windConfig(), tuneFrom, offline);

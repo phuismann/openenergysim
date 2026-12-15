@@ -20,7 +20,8 @@ const SAME = 0.0005;
 
 const file = process.argv.slice(2).find((a) => !a.startsWith('--'));
 if (!file) throw new Error('usage: npm run check -- <correction.json>');
-const base = readBase();
+const today = Math.floor(Date.now() / 1000 / DAY) * DAY;
+const base = readBase(today - DAY);
 const c = readCorrection(resolve(file));
 const wrong = problemsOf(c, base);
 if (wrong.length) {
@@ -31,7 +32,6 @@ const standing = readCorrections().filter((x) => x.id !== c.id);
 const without = correct(base, standing);
 const withIt = correct(base, [...standing, c]);
 
-const today = Math.floor(Date.now() / 1000 / DAY) * DAY;
 const { shift } = layWindow(today - 2 * DAY, today + 2 * DAY);
 const runs = await forecastRuns(windConfig(), today - 8 * DAY, true);
 const m = await measured(today - 8 * DAY, true);
