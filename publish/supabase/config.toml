@@ -1,0 +1,9 @@
+# Only for `npm run publish`: the one public store the two files go to. Nothing else of the
+# Supabase project is described here, so never run `supabase config push` with it.
+project_id = "grid-model"
+
+[storage.buckets.grid-model]
+public = true
+file_size_limit = "5MiB"
+allowed_mime_types = ["application/json"]
+objects_path = "../../out"
