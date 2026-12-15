@@ -1,0 +1,55 @@
+/**
+ * Run the model once and put its two files in the public store. Started every quarter of an hour
+ * (publish/task.ps1); `npm run publish` does it by hand. `-- --no-run` only uploads what is in out/.
+ *
+ * A run that fails or looks wrong is not uploaded: the page keeps the last good one, and says so
+ * itself once that is ninety minutes old. The upload uses the Supabase CLI's own sign-in, so no key
+ * is kept here. publish/local.json says where the CLI is: {"cli": "<path to the supabase package's binary script>"}.
+ */
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const LOG = join(ROOT, 'cache', 'publish.log');
+mkdirSync(dirname(LOG), { recursive: true });
+if (existsSync(LOG) && statSync(LOG).size > 500_000) writeFileSync(LOG, readFileSync(LOG, 'utf8').slice(-100_000));
+const say = (text) => {
+  const line = `${new Date().toISOString()} ${text}`;
+  console.log(line);
+  appendFileSync(LOG, line + '\n');
+};
+const fail = (text) => {
+  say(`FAILED ${text}`);
+  process.exit(1);
+};
+const start = (args, minutes) => {
+  const r = spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', timeout: minutes * 60_000, windowsHide: true });
+  return { ok: r.status === 0, text: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ?? ''}`.trim() };
+};
+const read = (name) => JSON.parse(readFileSync(join(ROOT, 'out', name), 'utf8'));
+
+const began = Date.now();
+if (!process.argv.includes('--no-run')) {
+  const r = start(['--experimental-strip-types', '--no-warnings', 'src/run.ts'], 12);
+  if (!r.ok) fail(`the run: ${r.text.slice(-1500)}`);
+  if (Date.parse(read('run.json').generatedAt) < began) fail('the run wrote no new file');
+}
+
+const run = read('run.json');
+const grid = read('grid.json');
+const wrong = [];
+if (run.gridVersion !== grid.version) wrong.push('the two files are of different datasets');
+if (run.hours < 24) wrong.push(`only ${run.hours} hours`);
+for (const [k, s] of Object.entries(run.series)) if (s.model.length !== run.hours || s.model.some((v) => !Number.isFinite(v))) wrong.push(`${k} has gaps`);
+const load = run.series.load.model;
+if (Math.min(...load) < 25_000 || Math.max(...load) > 100_000) wrong.push(`a load of ${Math.min(...load)} to ${Math.max(...load)} MW`);
+if (wrong.length) fail(`not uploaded: ${wrong.join('; ')}`);
+
+const local = join(ROOT, 'publish', 'local.json');
+if (!existsSync(local)) fail('publish/local.json is missing');
+const { cli } = JSON.parse(readFileSync(local, 'utf8'));
+const up = start([cli, 'seed', 'buckets', '--linked', '--workdir', join(ROOT, 'publish'), '--yes'], 3);
+if (!up.ok || !up.text.includes('grid-model/run.json')) fail(`the upload: ${up.text.slice(-800)}`);
+say(`ok: run of ${run.generatedAt}, measured until ${run.measuredUntil}, ${Math.round((Date.now() - began) / 1000)} s`);

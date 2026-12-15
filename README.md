@@ -24,6 +24,7 @@ seconds. `npm run serve` gives the page on this computer its files at `http://lo
 | Command | What it does |
 |---|---|
 | `npm run run` | Fetch, simulate, compare, write `out/`. Start it every 15 minutes. `-- --offline` uses the cache. |
+| `npm run publish` | Run and upload both files to the public store. `publish/task.ps1` starts it every 15 minutes on Windows; the log is `cache/publish.log`. |
 | `npm run check -- <file>` | Run the same days with and without one correction and print both errors. |
 | `npm run validate` | Check `data/` without the engine or the network. |
 | `npm test` / `npm run typecheck` | Tests and types. |

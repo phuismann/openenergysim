@@ -6,3 +6,7 @@ engine/local.json
 cache/
 out/
 *.log
+# where this computer has the Supabase CLI, and which project it is linked to
+publish/local.json
+publish/supabase/.temp/
+publish/supabase/.branches/
