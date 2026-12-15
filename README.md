@@ -28,6 +28,7 @@ seconds. `npm run serve` gives the page on this computer its files at `http://lo
 | `npm run validate` | Check `data/` without the engine or the network. |
 | `npm test` / `npm run typecheck` | Tests and types. |
 | `npm run calibrate` | Choose the forecast stations again and fit their wind (`config/wind.json`). |
+| `npm run loadshape` | Read the load curve of 2025 again (`config/load-2025.json`). |
 | `npm run seed` | How `data/` was first made. Not needed again. |
 
 ## Correct something
@@ -64,9 +65,13 @@ correction can make the totals worse where it uncovers another error.
 2. Fetch measured power, border trade and day-ahead prices from Energy-Charts.
 3. Hold the biomass plants to what they make in that month of the year
    (`data/plants/biomass-months.json`). Their fuel is the limit, not their installed power.
-4. Set two values on the day before the first hour shown: a wind factor and a gas price. The hours
+4. Bring the load to Germany's measured curve of 2025 (`config/load-2025.json`), and set from the
+   seven days before the first hour shown what the plants can really do (`src/ready.ts`): the most
+   lignite, hard coal and gas made, the least gas made (its heat is wanted at any price), and the
+   supply the engine has no source for, about 6 GW.
+5. Set two values on the day before the first hour shown: a wind factor and a gas price. The hours
    shown are never used for it.
-5. Simulate yesterday to tomorrow in steps of 15 minutes and write the hours.
+6. Simulate yesterday to tomorrow in steps of 15 minutes and write the hours.
 
 The weather of past hours is the newest forecast run that covers them, not a measurement.
 
@@ -84,7 +89,7 @@ The weather of past hours is the newest forecast run that covers them, not a mea
 | `data/grid` | © OpenStreetMap contributors, through PyPSA-Eur's prebuilt network v0.7 | ODbL 1.0 |
 | `data/plants` | Marktstammdatenregister, © Bundesnetzagentur | dl-de/by-2-0 |
 | Forecasts | Deutscher Wetterdienst | free with credit |
-| `data/plants/biomass-months.json` | Energy-Charts | CC BY 4.0 |
+| `data/plants/biomass-months.json`, `config/load-2025.json` | Energy-Charts | CC BY 4.0 |
 | Measured values | Energy-Charts; prices Bundesnetzagentur, SMARD.de | CC BY 4.0 |
 
 `data/grid` and everything derived from it stays under ODbL 1.0. The code has no licence yet.

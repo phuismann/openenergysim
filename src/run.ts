@@ -14,6 +14,7 @@ import { correct, readBase, readCorrections } from './dataset.ts';
 import { engineVersion, isSimulated, ROOT } from './engine.ts';
 import { measured, score, type Hourly } from './measured.ts';
 import { readJson, writeWhole } from './net.ts';
+import { readyOf } from './ready.ts';
 import { DAY, H, iso, layWindow } from './time.ts';
 import { EDITABLE, SERIES, type Dataset, type GridFile, type Pair, type RunFile, type Score, type SeriesKey } from './types.ts';
 import { forecastRuns } from './weather.ts';
@@ -42,8 +43,9 @@ if (!runs.length) throw new Error('no forecast run: nothing to simulate under');
 const m = await measured(today - 8 * DAY, offline);
 const fetched = performance.now();
 
+const ready = readyOf(m, from);
 const bench = await Bench.open();
-const { notSimulated } = bench.use(data, base);
+const { notSimulated } = bench.use(data, base, ready);
 bench.setPrices(m, shift, tuneFrom, to);
 const before = keptTuning(data.version, from - DAY);
 const c: Conditions = { runs, shift, windFactor: before?.windFactor ?? 1, gas: before?.gasEurPerMWh ?? null };
@@ -115,4 +117,5 @@ function gridFile(d: Dataset, generatedAt: string): GridFile {
 const s = (a: number, b: number) => `${((b - a) / 1000).toFixed(1)} s`;
 console.log(`${run.from} + ${hours} h, forecast ${run.forecastRun}, measured until ${run.measuredUntil}, dataset ${data.version} with ${data.corrections.length} corrections`);
 console.log(`tuning ${tuning ? `wind x${tuning.windFactor}, gas ${tuning.gasEurPerMWh} EUR/MWh` : 'none'}; fetched in ${s(t0, fetched)}, simulated in ${s(fetched, performance.now())}`);
+console.log(`ready: ${ready ? JSON.stringify(ready) : 'not known, the engine keeps its own'}`);
 console.table(Object.fromEntries(SERIES.map((k: SeriesKey) => [k, run.series[k].score])));

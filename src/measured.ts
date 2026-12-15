@@ -29,12 +29,15 @@ export function hourly(unix: number[], vals: (number | null)[], times = 1): Hour
   return new Map([...sum].filter(([, [, n]]) => n >= whole).map(([h, [a, n]]) => [h, a / n]));
 }
 
+/** Hour by hour over the hours all of them hold. */
 const add = (...ms: Hourly[]): Hourly =>
   new Map([...ms[0]].filter(([h]) => ms.every((m) => m.has(h))).map(([h]) => [h, ms.reduce((a, m) => a + m.get(h)!, 0)]));
 
 export interface Measured {
   series: Record<SeriesKey, Hourly>;
   borders: Record<string, Hourly>;
+  /** MW the load took that none of the compared sources, pumped storage or trade brought */
+  rest: Hourly;
   /** day-ahead price by bidding zone */
   prices: Record<string, Hourly>;
 }
@@ -113,7 +116,14 @@ export async function measured(from: number, offline = false): Promise<Measured>
     const c = cross?.countries.find((x) => x.name === b.country);
     borders[id] = c ? hourly(cross!.unix_seconds, c.data, 1000) : new Map();
   }
+  const minus = (s: Hourly): Hourly => new Map([...s].map(([h, v]) => [h, -v]));
+  const SUPPLY = [
+    'Wind onshore', 'Wind offshore', 'Solar', 'Fossil brown coal / lignite', 'Fossil hard coal', 'Fossil gas', 'Biomass', 'Hydro Run-of-River', 'Hydro water reservoir',
+    // The pumps' own use is negative, and so are net exports.
+    'Hydro pumped storage', 'Hydro pumped storage consumption', 'Cross border electricity trading',
+  ];
   return {
+    rest: add(pt('Load'), ...SUPPLY.map((n) => minus(pt(n)))),
     series: {
       load: pt('Load'),
       wind: add(pt('Wind onshore'), pt('Wind offshore')),

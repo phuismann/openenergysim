@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import type { Ready } from './ready.ts';
 import type { Dataset } from './types.ts';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,6 +40,11 @@ export const MODEL_KINDS: Record<string, string[]> = {
   offshore: ['offshore'],
 };
 const STORES = ['pumped', 'battery'];
+/** Raise it when `putDataset` changes what the engine is given: kept states and tunings of before are then left. */
+export const RULES = 4;
+/** The engine's own share of gas plant that runs at any price (`MUST_RUN_2025`), and the bid it holds such plant at. */
+const GAS_HELD = 0.15;
+const HEAT_BID = -50;
 export const isSimulated = (fuel: string, state: string): boolean => !!state && (fuel in MODEL_KINDS || STORES.includes(fuel));
 
 /**
@@ -49,8 +55,14 @@ export const isSimulated = (fuel: string, state: string): boolean => !!state && 
  *
  * Biomass first comes down to what it makes in the month. The engine holds its whole installed
  * power ready whenever the price pays, but a biogas plant has engines for more than its gas.
+ *
+ * Each state's load keeps its size beside the others', and all of them together follow the
+ * country's measured load of 2025 (`loadshape.ts`).
+ *
+ * `ready` then sets lignite, hard coal and gas to what each could make lately, and the plants
+ * that burn waste to all the supply the engine has no source for: they run whatever the price.
  */
-export function putDataset(E: Engine, d: Dataset, base: Dataset): { notSimulated: string[] } {
+export function putDataset(E: Engine, d: Dataset, base: Dataset, ready: Ready | null = null): { notSimulated: string[] } {
   const index = new Map(d.stations.map((s, i) => [s.id, i]));
   E.GRID_DATA.nodes = d.stations.map((s) => {
     const [x, y] = E.projectLcc(s.lon, s.lat);
@@ -61,8 +73,29 @@ export function putDataset(E: Engine, d: Dataset, base: Dataset): { notSimulated
   const models = structuredClone(pristine);
   const national = (kinds: string[]): number =>
     models.reduce((a, m) => a + m.firm.reduce((s: number, f: unknown[]) => s + (kinds.includes(f[3] as string) ? (f[1] as number) : 0), 0) + m.weather.reduce((s: number, w: unknown[]) => s + (kinds.includes(w[9] as string) ? (w[5] as number) : 0), 0), 0);
-  const biomass = (d.biomassMW * E.NATIONAL_SCALE) / national(MODEL_KINDS.biomass);
-  for (const m of models) for (const f of m.firm) if (MODEL_KINDS.biomass.includes(f[3])) f[1] *= biomass;
+  const bring = (fuel: string, mw: number): void => {
+    const k = (mw * E.NATIONAL_SCALE) / national(MODEL_KINDS[fuel]);
+    for (const m of models) for (const f of m.firm) if (MODEL_KINDS[fuel].includes(f[3])) f[1] *= k;
+  };
+  bring('biomass', d.biomassMW);
+  const shape = JSON.parse(readFileSync(join(ROOT, 'config', 'load-2025.json'), 'utf8')) as Record<'working' | 'saturday' | 'sunday', number[]>;
+  for (const [key, mw] of [['load', shape.working], ['weekend', shape.saturday], ['sunday', shape.sunday]] as const) {
+    const was = mw.map((_, i) => models.reduce((a, m) => a + m[key][i], 0));
+    for (const m of models) m[key] = m[key].map((v: number, i: number) => (v * mw[i] * E.NATIONAL_SCALE) / was[i]);
+  }
+  if (ready) {
+    for (const fuel of ['lignite', 'coal', 'gas'] as const) bring(fuel, ready[fuel]);
+    bring('waste', ready.rest);
+    // Gas plant whose heat is wanted bids under every price. The engine holds a share of the
+    // rest down the same way, so only what that leaves open is set apart.
+    const ccgt = national(['gas']);
+    const heat = Math.min(1, Math.max(0, ((ready.gasLeast * E.NATIONAL_SCALE) / ccgt - GAS_HELD) / (1 - GAS_HELD)));
+    for (const m of models)
+      for (const f of m.firm.filter((x: unknown[]) => x[3] === 'gas')) {
+        m.firm.push([f[0], f[1] * heat, HEAT_BID, 'gas']);
+        f[1] *= 1 - heat;
+      }
+  }
   const was = new Map(base.plants.map((p) => [p.id, p.mw]));
   const notSimulated: string[] = [];
   for (const p of d.plants) {

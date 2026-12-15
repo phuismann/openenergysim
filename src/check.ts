@@ -11,6 +11,7 @@ import { resolve } from 'node:path';
 import { Bench, keptTuning, windConfig } from './bench.ts';
 import { correct, problemsOf, readBase, readCorrection, readCorrections } from './dataset.ts';
 import { measured, score } from './measured.ts';
+import { readyOf } from './ready.ts';
 import { DAY, H, iso, layWindow } from './time.ts';
 import { SERIES } from './types.ts';
 import { forecastRuns } from './weather.ts';
@@ -42,14 +43,15 @@ const start = days[0];
 const from = Math.max(start, runs[0].from + H);
 
 const bench = await Bench.open();
-bench.use(without, base);
+const ready = readyOf(m, today - DAY);
+bench.use(without, base, ready);
 bench.setPrices(m, shift, start, last);
 const tuning = keptTuning(without.version, today - DAY);
 const conditions = { runs, shift, windFactor: tuning?.windFactor ?? 1, gas: tuning?.gasEurPerMWh ?? null };
 bench.set(conditions);
 const state = bench.stateAt(start, shift, without.version);
 const a = bench.run(state, shift, from, last);
-const { notSimulated } = bench.use(withIt, base);
+const { notSimulated } = bench.use(withIt, base, ready);
 const b = bench.run(state, shift, from, last);
 
 console.log(`${c.target}: ${JSON.stringify(c.set)}\n${iso(from)} to ${iso(last)}`);

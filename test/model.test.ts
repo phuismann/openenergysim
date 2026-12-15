@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { correct, problemsOf, readBase } from '../src/dataset.ts';
 import { inside } from '../src/geo.ts';
-import { hourly, score } from '../src/measured.ts';
+import { hourly, score, type Hourly, type Measured } from '../src/measured.ts';
+import { readyOf } from '../src/ready.ts';
 import { DAY, H, hourOf2025, layWindow } from '../src/time.ts';
 import type { Correction } from '../src/types.ts';
 import { mapWind } from '../src/weather.ts';
@@ -37,6 +39,22 @@ test('biomass follows the month, and the version with it', () => {
   const [july, december] = [readBase(T('2026-07-15T00:00Z')), readBase(T('2026-12-15T00:00Z'))];
   assert.ok(july.biomassMW < december.biomassMW);
   assert.notEqual(july.version, december.version);
+});
+
+test('what the plants can do is read before the hours shown, never from them', () => {
+  const until = T('2026-12-14T00:00Z');
+  const line = (before: number, after: number): Hourly => new Map(Array.from({ length: 10 * 24 }, (_, i) => [until + (i - 8 * 24) * H, i < 8 * 24 ? before + (i % 24) : after]));
+  const m = { series: { lignite: line(9000, 99), coal: line(5000, 99999), gas: line(8000, 1) }, rest: line(5000, 0) } as unknown as Measured;
+  assert.deepEqual(readyOf(m, until), { lignite: 9023, coal: 5023, gas: 8023, gasLeast: 8000, rest: 5012 });
+  assert.equal(readyOf(m, until - 6 * DAY), null, 'two days are too few');
+});
+
+test('the load curve is whole and of the country', () => {
+  const s = JSON.parse(readFileSync(new URL('../config/load-2025.json', import.meta.url), 'utf8'));
+  for (const k of ['working', 'saturday', 'sunday']) {
+    assert.equal(s[k].length, 12 * 96);
+    assert.ok(s[k].every((v: number) => v > 30000 && v < 90000), k);
+  }
 });
 
 test('wrong corrections are refused', () => {

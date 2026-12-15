@@ -11,6 +11,7 @@
     "engine": "node engine/build.mjs",
     "seed": "node --experimental-strip-types --no-warnings src/seed.ts",
     "calibrate": "node --experimental-strip-types --no-warnings src/calibrate.ts",
+    "loadshape": "node --experimental-strip-types --no-warnings src/loadshape.ts",
     "run": "node --experimental-strip-types --no-warnings src/run.ts",
     "check": "node --experimental-strip-types --no-warnings src/check.ts",
     "validate": "node --experimental-strip-types --no-warnings src/validate.ts",
