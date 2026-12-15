@@ -1,11 +1,12 @@
 /** The country on the bench: one dataset, the sky, the neighbours' prices, and runs hour by hour. */
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { engineFile, engineVersion, loadEngine, putDataset, ROOT, type Engine } from './engine.ts';
+import { engineFile, engineVersion, loadEngine, putDataset, ROOT, RULES, type Engine } from './engine.ts';
 import { CACHE, readJson, writeWhole } from './net.ts';
 import { BORDERS, type Hourly, type Measured } from './measured.ts';
 import { DAY, H, hourOf2025, iso, YEAR_START } from './time.ts';
 import type { Dataset, SeriesKey, SkyFrames } from './types.ts';
+import type { Ready } from './ready.ts';
 import { Sky, type ForecastRun, type WindConfig } from './weather.ts';
 
 const STATES = join(CACHE, 'states');
@@ -27,7 +28,7 @@ export interface Conditions {
 }
 
 export const windConfig = (): WindConfig => JSON.parse(readFileSync(join(ROOT, 'config', 'wind.json'), 'utf8'));
-const stateKey = (dataset: string, shift: number) => `${engineVersion().replace('+', '-')}_${dataset}_${shift / DAY}_`;
+const stateKey = (dataset: string, shift: number) => `${engineVersion().replace('+', '-')}_r${RULES}_${dataset}_${shift / DAY}_`;
 
 export class Bench {
   private readonly E: Engine;
@@ -51,8 +52,8 @@ export class Bench {
     return new Bench(await loadEngine());
   }
 
-  use(d: Dataset, base: Dataset): { notSimulated: string[] } {
-    return putDataset(this.E, d, base);
+  use(d: Dataset, base: Dataset, ready: Ready | null): { notSimulated: string[] } {
+    return putDataset(this.E, d, base, ready);
   }
 
   set(c: Conditions): void {
@@ -172,27 +173,42 @@ export interface Tuning {
   to: number;
 }
 
-/** The wind factor and gas price that meet what was measured in [from, to), or null with under ten hours. */
+/**
+ * The wind factor and gas price that meet what was measured in [from, to), or null with under ten
+ * hours. The gas price is the one with the least error in price and gas output together: on a day
+ * when gas did not set the price, the price alone fits almost any.
+ */
 export function tune(b: Bench, state: string, c: Conditions, m: Measured, from: number, to: number): Tuning | null {
   const hs: number[] = [];
-  for (let h = from; h < to; h += H) if (m.series.wind.has(h) && m.series.price.has(h)) hs.push(h);
+  for (let h = from; h < to; h += H) if (m.series.wind.has(h) && m.series.price.has(h) && m.series.gas.has(h)) hs.push(h);
   if (hs.length < 10) return null;
   const mean = (s: Hourly) => hs.reduce((a, h) => a + s.get(h)!, 0) / hs.length;
-  const seek = (lo: number, hi: number, key: SeriesKey, at: (x: number) => Conditions): number => {
-    const goal = mean(m.series[key]);
-    for (let i = 0; i < 8; i++) {
-      const x = (lo + hi) / 2;
-      b.set(at(x));
-      if (mean(b.run(state, c.shift, from, to).series[key]) < goal) lo = x;
-      else hi = x;
-    }
-    return (lo + hi) / 2;
+  let lo = 0.6;
+  let hi = 2;
+  const wind = mean(m.series.wind);
+  for (let i = 0; i < 8; i++) {
+    const x = (lo + hi) / 2;
+    b.set({ ...c, windFactor: x });
+    if (mean(b.run(state, c.shift, from, to).series.wind) < wind) lo = x;
+    else hi = x;
+  }
+  const windFactor = Math.round(((lo + hi) / 2) * 1000) / 1000;
+  const errorAt = (gas: number): number => {
+    b.set({ ...c, windFactor, gas });
+    const s = b.run(state, c.shift, from, to).series;
+    const off = (k: SeriesKey) => hs.reduce((a, h) => a + Math.abs(s[k].get(h)! - m.series[k].get(h)!), 0) / Math.max(1, hs.reduce((a, h) => a + Math.abs(m.series[k].get(h)!), 0));
+    return off('price') + off('gas');
   };
-  const windFactor = Math.round(seek(0.6, 2, 'wind', (x) => ({ ...c, windFactor: x })) * 1000) / 1000;
-  const gasEurPerMWh = Math.round(seek(10, 120, 'price', (x) => ({ ...c, windFactor, gas: x })) * 10) / 10;
+  const tried = new Map<number, number>();
+  const best = (gas: number[]): number => {
+    for (const g of gas) if (!tried.has(g)) tried.set(g, errorAt(g));
+    return [...tried].reduce((a, x) => (x[1] < a[1] ? x : a))[0];
+  };
+  const near = best([20, 30, 40, 50, 60, 70, 80, 95, 110, 130]);
+  const gasEurPerMWh = best([near - 5, near + 5]);
   return { windFactor, gasEurPerMWh, from, to };
 }
 
-const tuningFile = (dataset: string, day: number) => join(CACHE, 'tuning', `${engineVersion().replace('+', '-')}_${dataset}_${iso(day).slice(0, 10)}.json`);
+const tuningFile = (dataset: string, day: number) => join(CACHE, 'tuning', `${engineVersion().replace('+', '-')}_r${RULES}_${dataset}_${iso(day).slice(0, 10)}.json`);
 export const keptTuning = (dataset: string, day: number) => readJson<Tuning>(tuningFile(dataset, day));
 export const keepTuning = (dataset: string, day: number, t: Tuning) => writeWhole(tuningFile(dataset, day), JSON.stringify(t));
