@@ -16,6 +16,9 @@ export interface Ready {
   gas: number;
   /** MW: the least gas made in any hour of the days read. Its heat is wanted at any price. */
   gasLeast: number;
+  /** MW that lignite and hard coal made or more in nineteen hours of twenty: blocks that run on when the price does not pay for them */
+  ligniteLeast: number;
+  coalLeast: number;
   /** MW, the mean of what the load took beyond the sources compared, pumped storage and trade */
   rest: number;
 }
@@ -30,5 +33,9 @@ export function readyOf(m: Measured, until: number): Ready | null {
   const rest = seen(m.rest);
   if ([lignite, coal, gas].some((s) => seen(s).length < ENOUGH) || rest.length < ENOUGH) return null;
   const most = (s: Hourly) => Math.round(Math.max(...seen(s)));
-  return { lignite: most(lignite), coal: most(coal), gas: most(gas), gasLeast: Math.round(Math.min(...seen(gas))), rest: Math.max(0, Math.round(rest.reduce((a, v) => a + v, 0) / rest.length)) };
+  const least = (s: Hourly) => {
+    const low = seen(s).sort((a, b) => a - b);
+    return Math.round(low[Math.floor(low.length / 20)]);
+  };
+  return { lignite: most(lignite), coal: most(coal), gas: most(gas), gasLeast: Math.round(Math.min(...seen(gas))), ligniteLeast: least(lignite), coalLeast: least(coal), rest: Math.max(0, Math.round(rest.reduce((a, v) => a + v, 0) / rest.length)) };
 }

@@ -76,25 +76,31 @@ with its reason.
 
 1. Fetch DWD's point forecasts (330 stations) and lay them over the engine's 2025 weather.
 2. Fetch measured power, border trade and day-ahead prices from Energy-Charts.
-3. Hold the biomass plants to what they make in that month of the year
-   (`data/plants/biomass-months.json`). Their fuel is the limit, not their installed power.
+3. Bring the engine's plants of 2025 to today (`src/engine.ts`): wind and sun by what was built since, the sun
+   to what reaches the public grid, biomass to what it makes in that month of the year
+   (`data/plants/biomass-months.json`), and the pumped storage of the register added.
 4. Bring the load to Germany's measured curve of 2025 (`config/load-2025.json`), and set from the
-   seven days before the first hour shown what the plants can really do (`src/ready.ts`): the most
-   lignite, hard coal and gas made, the least gas made (its heat is wanted at any price), and the
-   supply the engine has no source for, about 6 GW.
-5. Set two values on the day before the first hour shown: a wind factor and a gas price. The hours
-   shown are never used for it.
-6. Simulate yesterday to tomorrow in steps of 15 minutes and write the hours.
-7. Write down what was done for full lines (`src/relief.ts`). Every second hour the engine compares the market's plan
+   seven days before the first hour shown what the plants can really do (`src/ready.ts`): the most and
+   the least lignite, hard coal and gas made (a block does not stop for one cheap night, and heat is wanted
+   at any price), and the supply the engine has no source for, about 5 GW.
+5. Set three values on the days before the first hour shown: a factor for the wind and one for the sun on up to a
+   week, and a gas price on the last day. The hours shown are never used for it.
+6. Take the trade with each neighbour as it was agreed on the exchange the day before (`src/trade.ts`). The model works
+   out the price and what Germany's plants make with it. An hour not agreed yet repeats the day before.
+7. Simulate yesterday to tomorrow in steps of 15 minutes and write the hours.
+8. Write down what was done for full lines (`src/relief.ts`). Every second hour the engine compares the market's plan
    with the lines. Where one would be over 70 % of its rating, it curtails wind and sun before it or lets a plant make
    less, and another place makes more.
-8. Put each finished day together (`src/days.ts`): what was measured, and what the model had made of it. That is the
+9. Put each finished day together (`src/days.ts`): what was measured, and what the model had made of it. That is the
    record of how well it does, day after day.
 
 The weather of past hours is the newest forecast run that covers them, not a measurement.
 
 ## What it is not
 
+- **Not a forecast of the trade.** What crosses the borders follows from the weather and the plants of all of Europe,
+  which are not in it. Worked out by the model it was 1.1 GW off at each border in 2025, "the same as yesterday" 0.8 GW.
+  So it is taken as agreed. The neighbours' prices are taken from the exchange too. Germany's price is the model's own.
 - **Not every unit by itself.** The engine runs 16 state fleets on the real 220/380 kV grid. A
   corrected plant moves its state's fleet of that fuel.
 - **Not a measurement of single lines.** How full a line is comes from the model's load flow alone: measured

@@ -27,8 +27,18 @@ export function readCorrections(): Correction[] {
   return readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => readCorrection(join(dir, f)));
 }
 
+/**
+ * Built each year since the middle of 2025, whose fleet the engine has, as a share of that: installed power by Energy-Charts
+ * (CC BY 4.0), December 2026 against the mean of 2025. Panels 122.9 GW (100.6), wind on land 72.9 GW (65.7), at sea 11.8 GW (9.2).
+ */
+const BUILT = { solar: 0.151, wind_onshore: 0.075, wind_offshore: 0.192 };
+const FLEET_OF = Date.UTC(2025, 6, 1) / 1000;
+
 /** The dataset before any correction, as it stands in the month of `at`. */
 export function readBase(at = Date.now() / 1000): Dataset {
+  const day = new Date(at * 1000);
+  const years = (Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 15) / 1000 - FLEET_OF) / (365.25 * 86400);
+  const built = Object.fromEntries(Object.entries(BUILT).map(([k, share]) => [k, Math.round((1 + share * years) * 1000) / 1000])) as Dataset['built'];
   const stations: Station[] = read('grid/stations.geojson').features.map((f: Feature) => {
     const [lon, lat] = f.geometry.coordinates as LngLat;
     return { ...f.properties, id: f.id, lon, lat } as Station;
@@ -39,7 +49,7 @@ export function readBase(at = Date.now() / 1000): Dataset {
     const [lon, lat] = f.geometry.coordinates as LngLat;
     return { ...f.properties, id: f.id, lon, lat } as Plant;
   });
-  return stamp({ stations, lines, plants, installed: p.installedMW, biomassMW: read('plants/biomass-months.json').monthsMW[new Date(at * 1000).getUTCMonth()], windPlaces: read('plants/wind-places.json').places, corrections: [], version: '' });
+  return stamp({ stations, lines, plants, installed: p.installedMW, biomassMW: read('plants/biomass-months.json').monthsMW[day.getUTCMonth()], built, windPlaces: read('plants/wind-places.json').places, corrections: [], version: '' });
 }
 
 function stamp(d: Dataset): Dataset {

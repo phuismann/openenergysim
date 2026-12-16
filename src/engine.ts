@@ -40,12 +40,27 @@ export const MODEL_KINDS: Record<string, string[]> = {
   offshore: ['offshore'],
 };
 const STORES = ['pumped', 'battery'];
-/** Raise it when `putDataset` changes what the engine is given: kept states and tunings of before are then left. */
-export const RULES = 4;
-/** The engine's own share of gas plant that runs at any price (`MUST_RUN_2025`), and the bid it holds such plant at. */
-const GAS_HELD = 0.15;
-const HEAT_BID = -50;
+/** Raise it when `putDataset`, trade.ts or plants.ts change how the country runs: kept states and tunings of before are then left. */
+export const RULES = 5;
+/** The engine's own share of each kind that runs at any price (`MUST_RUN_2025`), and the bid it holds such plant at. */
+const HELD = { lignite: 0.22, coal: 0.1, gas: 0.15 };
+const ANY_PRICE = -50;
+/** Of what biogas and wood plants make in a day, the part that runs all day, and the part they can put off to its dearest hours (2025). */
+const BIOMASS = { steady: 0.9, later: 0.2 };
+/** Of the engine's sun the part that reaches the public grid, 70.9 of 90.4 TWh in 2025. The rest is used behind the meter: it is not in the measured sun, and the measured load is without it. */
+const PUBLIC_SUN = 0.784;
+/** MWh that the country's pumped storage holds: what it filled and emptied in a usual week of 2025. And what comes back of it: 8.7 of 11.6 TWh. */
+const PUMPED_MWH = 40_000;
+const PUMPED_BACK = 0.75;
 export const isSimulated = (fuel: string, state: string): boolean => !!state && (fuel in MODEL_KINDS || STORES.includes(fuel));
+
+/** Part of a state's plants of one kind runs at any price, the other as its cost says: how much of them each is. */
+function split(m: Engine, kind: string, runs: number, rest: number, as: string): void {
+  for (const f of m.firm.filter((x: unknown[]) => x[3] === kind)) {
+    m.firm.push([f[0], f[1] * runs, ANY_PRICE, as]);
+    f[1] *= rest;
+  }
+}
 
 /**
  * Put the dataset into the engine. The grid is replaced whole: what the engine solves is
@@ -53,14 +68,16 @@ export const isSimulated = (fuel: string, state: string): boolean => !!state && 
  * the corrections changed: a corrected MW counts at the share of its fuel the engine holds
  * available (its model's MW over the register's).
  *
- * Biomass first comes down to what it makes in the month. The engine holds its whole installed
+ * Biomass comes down to what it makes in the month. The engine holds its whole installed
  * power ready whenever the price pays, but a biogas plant has engines for more than its gas.
+ * Wind and sun grow by what was built since 2025, and the sun comes down to what reaches the public
+ * grid, as it is measured. Pumped storage, which the engine has none of, is added from the register.
  *
  * Each state's load keeps its size beside the others', and all of them together follow the
  * country's measured load of 2025 (`loadshape.ts`).
  *
- * `ready` then sets lignite, hard coal and gas to what each could make lately, and the plants
- * that burn waste to all the supply the engine has no source for: they run whatever the price.
+ * `ready` then sets lignite, hard coal and gas to what each could make lately, and to what each
+ * made at any price; and the plants that burn waste to all the supply the engine has no source for.
  */
 export function putDataset(E: Engine, d: Dataset, base: Dataset, ready: Ready | null = null): { notSimulated: string[] } {
   const index = new Map(d.stations.map((s, i) => [s.id, i]));
@@ -86,15 +103,17 @@ export function putDataset(E: Engine, d: Dataset, base: Dataset, ready: Ready | 
   if (ready) {
     for (const fuel of ['lignite', 'coal', 'gas'] as const) bring(fuel, ready[fuel]);
     bring('waste', ready.rest);
-    // Gas plant whose heat is wanted bids under every price. The engine holds a share of the
-    // rest down the same way, so only what that leaves open is set apart.
-    const ccgt = national(['gas']);
-    const heat = Math.min(1, Math.max(0, ((ready.gasLeast * E.NATIONAL_SCALE) / ccgt - GAS_HELD) / (1 - GAS_HELD)));
-    for (const m of models)
-      for (const f of m.firm.filter((x: unknown[]) => x[3] === 'gas')) {
-        m.firm.push([f[0], f[1] * heat, HEAT_BID, 'gas']);
-        f[1] *= 1 - heat;
-      }
+    // Gas plant whose heat is wanted, and coal blocks that do not stop for a cheap night, bid under every
+    // price. The engine holds a share of them down the same way, so only what that leaves open is set apart.
+    for (const [kind, least] of [['gas', ready.gasLeast], ['lignite', ready.ligniteLeast], ['coal', ready.coalLeast]] as const) {
+      const runs = Math.min(1, Math.max(0, ((least * E.NATIONAL_SCALE) / national([kind]) - HELD[kind]) / (1 - HELD[kind])));
+      for (const m of models) split(m, kind, runs, 1 - runs, kind);
+    }
+  }
+  const fleet: Record<string, number> = { pv: d.built.solar * PUBLIC_SUN, onshore: d.built.wind_onshore, offshore: d.built.wind_offshore };
+  for (const m of models) {
+    for (const w of m.weather) w[5] *= fleet[w[9]] ?? 1;
+    m.rooftopMW *= fleet.pv;
   }
   const was = new Map(base.plants.map((p) => [p.id, p.mw]));
   const notSimulated: string[] = [];
@@ -103,10 +122,11 @@ export function putDataset(E: Engine, d: Dataset, base: Dataset, ready: Ready | 
     if (!delta) continue;
     const m = models.find((x) => x.id === p.state);
     const kinds = MODEL_KINDS[p.fuel];
-    if (m && STORES.includes(p.fuel)) {
-      const installed = STORES.reduce((a, f) => a + (d.installed[f] ?? 0), 0);
+    // Pumped storage is added below, as it stands in the corrected register.
+    if (m && p.fuel === 'pumped') continue;
+    if (m && p.fuel === 'battery') {
       const stored = models.reduce((a, x) => a + x.store[1], 0);
-      const k = Math.max(0, (m.store[1] + (delta * stored) / installed) / m.store[1]);
+      const k = Math.max(0, (m.store[1] + (delta * stored) / d.installed.battery) / m.store[1]);
       if (Number.isFinite(k)) {
         m.store[0] *= k;
         m.store[1] *= k;
@@ -124,6 +144,18 @@ export function putDataset(E: Engine, d: Dataset, base: Dataset, ready: Ready | 
       }
     }
     notSimulated.push(p.id);
+  }
+  const pumped = (state?: string) => d.plants.reduce((a, p) => a + (p.fuel === 'pumped' && (state ? p.state === state : p.state) ? p.mw : 0), 0);
+  const all = pumped();
+  for (const m of models) {
+    const mw = pumped(m.id);
+    if (mw > 0) {
+      const [mwh, power, back] = m.store;
+      const more = ((PUMPED_MWH * mw) / all) * E.NATIONAL_SCALE;
+      m.store = [mwh + more, power + mw * E.NATIONAL_SCALE, (mwh * back + more * PUMPED_BACK) / (mwh + more)];
+    }
+    // As a kind without a floor under its bid, which the engine gives biomass.
+    split(m, 'biomass', BIOMASS.steady, BIOMASS.later, 'waste');
   }
   E.MODELS_2025.splice(0, E.MODELS_2025.length, ...models);
   return { notSimulated };

@@ -5,9 +5,11 @@ import { engineFile, engineVersion, loadEngine, putDataset, ROOT, RULES, type En
 import { LINES_EVERY } from './lines.ts';
 import { CACHE, readJson, writeWhole } from './net.ts';
 import { BORDERS, type Hourly, type Measured } from './measured.ts';
+import { spreadPlants, storesByDay } from './plants.ts';
 import { DAY, H, hourOf2025, iso, YEAR_START } from './time.ts';
 import type { Ready } from './ready.ts';
 import { ReliefWatch } from './relief.ts';
+import { agreedTrade, lastKnown, tradeAsAgreed, type Agreed } from './trade.ts';
 import { SOURCES, type Dataset, type District, type Line, type SeriesKey, type SkyFrames, type Source } from './types.ts';
 import { Sky, type ForecastRun, type WindConfig } from './weather.ts';
 
@@ -25,7 +27,10 @@ export interface Simulated {
 export interface Conditions {
   runs: ForecastRun[];
   shift: number;
+  /** the forecast's wind times this */
   windFactor: number;
+  /** what the panels send into the grid times this */
+  sunFactor: number;
   /** EUR/MWh, or null for the engine's own */
   gas: number | null;
 }
@@ -39,6 +44,11 @@ export class Bench {
   private readonly dap: Engine;
   private readonly gasBase: number[];
   private readonly priceBase: Map<string, Float64Array>;
+  /** the panels of each state as the dataset has them */
+  private panels: { state: Engine; roofs: number; parks: { unit: number[]; mw: number }[] }[] = [];
+  private sunFactor = 1;
+  private agreed: Agreed = new Map();
+  private luxembourg: Hourly = new Map();
 
   private constructor(E: Engine) {
     this.E = E;
@@ -56,10 +66,22 @@ export class Bench {
   }
 
   use(d: Dataset, base: Dataset, ready: Ready | null): { notSimulated: string[] } {
-    return putDataset(this.E, d, base, ready);
+    const done = putDataset(this.E, d, base, ready);
+    this.panels = this.E.MODELS_2025.map((state: Engine) => ({ state, roofs: state.rooftopMW, parks: state.weather.filter((w: unknown[]) => w[9] === 'pv').map((unit: number[]) => ({ unit, mw: unit[5] })) }));
+    this.shine(this.sunFactor);
+    return done;
+  }
+
+  private shine(factor: number): void {
+    this.sunFactor = factor;
+    for (const { state, roofs, parks } of this.panels) {
+      state.rooftopMW = roofs * factor;
+      for (const { unit, mw } of parks) unit[5] = mw * factor;
+    }
   }
 
   set(c: Conditions): void {
+    this.shine(c.sunFactor);
     this.sky.lay(c.runs, c.shift, c.windFactor);
     this.E.ECONOMY_2025.fuelPath.gas.forEach((e: number[], i: number) => (e[1] = c.gas ?? this.gasBase[i]));
   }
@@ -69,8 +91,10 @@ export class Bench {
     return this.sky.frames(from, hours, shift);
   }
 
-  /** The neighbours' real day-ahead prices; an hour not known yet repeats the day before. */
-  setPrices(m: Measured, shift: number, from: number, to: number): void {
+  /** The neighbours' real day-ahead prices, and what was agreed to trade with them. An hour not known yet repeats the day before. */
+  setMarkets(m: Measured, shift: number, from: number, to: number): void {
+    this.agreed = agreedTrade(this.E, m, shift, from, to);
+    this.luxembourg = m.luxembourg;
     for (const z of this.dap.zones as string[]) {
       const s = this.dap.series(z);
       s.set(this.priceBase.get(z)!);
@@ -89,9 +113,12 @@ export class Bench {
     return Math.ceil((hourOf2025(unix, shift) * 60 + this.E.UTC_LAG_MIN) / 15) * 15;
   }
 
-  private open(json: string): Engine {
-    const co = this.E.campaignOf(this.E.GERMANY, JSON.parse(json));
+  private open(json: string | null): Engine {
+    const co = json === null ? this.E.foundCampaign(this.E.GERMANY) : this.E.campaignOf(this.E.GERMANY, JSON.parse(json));
     if (!co) throw new Error('the kept state does not open');
+    spreadPlants(co);
+    storesByDay(co, this.dap);
+    tradeAsAgreed(co, this.E.NATIONAL_SCALE, this.agreed);
     return co;
   }
 
@@ -104,7 +131,7 @@ export class Bench {
     if (existsSync(file(at))) return readFileSync(file(at), 'utf8');
     let co: Engine = null;
     for (let t = at - DAY; t >= at - 8 * DAY && !co; t -= DAY) if (existsSync(file(t))) co = this.open(readFileSync(file(t), 'utf8'));
-    co ??= this.E.foundCampaign(this.E.GERMANY);
+    co ??= this.open(null);
     const end = this.minute(at, shift);
     while (co.clock < end) co.step(15);
     const json = this.E.campaignToJson(co);
@@ -174,7 +201,7 @@ export class Bench {
     return {
       series: {
         load: line('load'),
-        net: line('net'),
+        net: new Map([...line('net')].map(([h, mw]) => [h, mw + lastKnown(this.luxembourg, h)])),
         price: line('price'),
         ...(Object.fromEntries(SOURCES.map((f) => [f, line(f)])) as Record<Source, Hourly>),
       },
@@ -189,33 +216,58 @@ export class Bench {
 /** What a day's tuning found, kept so a run every quarter hour does not repeat it. */
 export interface Tuning {
   windFactor: number;
+  sunFactor: number;
   gasEurPerMWh: number | null;
   from: number;
   to: number;
 }
 
+/** GWh of sun that the days read have to weigh up before their own factor counts as much as none: three dark days in winter are no measure. */
+const SUN_WEIGHT = 100;
+
 /**
- * The wind factor and gas price that meet what was measured in [from, to), or null with under ten
- * hours. The gas price is the one with the least error in price and gas output together: on a day
- * when gas did not set the price, the price alone fits almost any.
+ * The wind and the sun factor that meet what was measured in [from, to), or null with under twenty hours. Of as many
+ * days as there are forecasts for, up to a week: from a single day the wind came out a quarter further off (2025).
  */
-export function tune(b: Bench, state: string, c: Conditions, m: Measured, from: number, to: number): Tuning | null {
+export function tuneWeather(b: Bench, state: string, c: Conditions, m: Measured, from: number, to: number): { windFactor: number; sunFactor: number } | null {
   const hs: number[] = [];
-  for (let h = from; h < to; h += H) if (m.series.wind.has(h) && m.series.price.has(h) && m.series.gas.has(h)) hs.push(h);
-  if (hs.length < 10) return null;
-  const mean = (s: Hourly) => hs.reduce((a, h) => a + s.get(h)!, 0) / hs.length;
-  let lo = 0.6;
-  let hi = 2;
-  const wind = mean(m.series.wind);
-  for (let i = 0; i < 8; i++) {
-    const x = (lo + hi) / 2;
-    b.set({ ...c, windFactor: x });
-    if (mean(b.run(state, c.shift, from, to).series.wind) < wind) lo = x;
-    else hi = x;
+  for (let h = from; h < to; h += H) if (m.series.wind.has(h) && m.series.solar.has(h)) hs.push(h);
+  if (hs.length < 20) return null;
+  const sum = (s: Hourly) => hs.reduce((a, h) => a + s.get(h)!, 0);
+  const at = (windFactor: number) => {
+    b.set({ ...c, windFactor, sunFactor: 1 });
+    return b.run(state, c.shift, from, to).series;
+  };
+  const wind = sum(m.series.wind);
+  let x = c.windFactor;
+  let s = at(x);
+  let off = sum(s.wind) / wind - 1;
+  // Its output grows a little faster than the wind: each step from the last two, until it is within half a percent.
+  let slope = 1.3;
+  for (let i = 0; i < 5 && Math.abs(off) > 0.005; i++) {
+    const next = Math.min(1.6, Math.max(0.6, x - (x * off) / slope));
+    if (next === x) break;
+    s = at(next);
+    const then = sum(s.wind) / wind - 1;
+    const found = ((then - off) * x) / (next - x);
+    if (found > 0.3 && found < 4) slope = found;
+    [x, off] = [next, then];
   }
-  const windFactor = Math.round(((lo + hi) / 2) * 1000) / 1000;
+  const [real, model] = [sum(m.series.solar) / 1000, sum(s.solar) / 1000];
+  return { windFactor: Math.round(x * 1000) / 1000, sunFactor: Math.round(((real + SUN_WEIGHT) / (model + SUN_WEIGHT)) * 1000) / 1000 };
+}
+
+/**
+ * The gas price that meets what was measured in [from, to), or null with under ten hours: the one with the
+ * least error in price and gas output together. On a day when gas did not set the price, the price alone
+ * fits almost any.
+ */
+export function tuneGas(b: Bench, state: string, c: Conditions, m: Measured, from: number, to: number): number | null {
+  const hs: number[] = [];
+  for (let h = from; h < to; h += H) if (m.series.price.has(h) && m.series.gas.has(h)) hs.push(h);
+  if (hs.length < 10) return null;
   const errorAt = (gas: number): number => {
-    b.set({ ...c, windFactor, gas });
+    b.set({ ...c, gas });
     const s = b.run(state, c.shift, from, to).series;
     const off = (k: SeriesKey) => hs.reduce((a, h) => a + Math.abs(s[k].get(h)! - m.series[k].get(h)!), 0) / Math.max(1, hs.reduce((a, h) => a + Math.abs(m.series[k].get(h)!), 0));
     return off('price') + off('gas');
@@ -226,8 +278,7 @@ export function tune(b: Bench, state: string, c: Conditions, m: Measured, from: 
     return [...tried].reduce((a, x) => (x[1] < a[1] ? x : a))[0];
   };
   const near = best([20, 30, 40, 50, 60, 70, 80, 95, 110, 130]);
-  const gasEurPerMWh = best([near - 5, near + 5]);
-  return { windFactor, gasEurPerMWh, from, to };
+  return best([near - 5, near + 5]);
 }
 
 const tuningFile = (dataset: string, day: number) => join(CACHE, 'tuning', `${engineVersion().replace('+', '-')}_r${RULES}_${dataset}_${iso(day).slice(0, 10)}.json`);
