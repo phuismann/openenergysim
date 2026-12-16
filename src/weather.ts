@@ -169,7 +169,8 @@ export class Sky {
     const { bytes: u, ...wind } = cut(era.u, era.windStep);
     const { bytes: cover, ...cloud } = cut(era.cloud, era.slowStep);
     const { bytes: fall, ...rain } = cut(era.rain, era.slowStep);
-    return { north: era.north, west: era.west, step: era.step, rows: era.rows, cols: era.cols, wind: { ...wind, u, v: cut(era.v, era.windStep).bytes }, cloud: { ...cloud, cover }, rain: { ...rain, fall } };
+    const { bytes: light, ...sun } = cut(era.sun, 1);
+    return { north: era.north, west: era.west, step: era.step, rows: era.rows, cols: era.cols, wind: { ...wind, u, v: cut(era.v, era.windStep).bytes }, cloud: { ...cloud, cover }, rain: { ...rain, fall }, sun: { ...sun, light } };
   }
 
   /** The nearest four stations, weighed by inverse distance squared. */

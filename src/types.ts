@@ -140,7 +140,7 @@ export interface GridFile {
 }
 
 /**
- * The wind, cloud and rain the run was made under, on a net of rows by cols from the north-west corner.
+ * The wind, cloud, rain and sunlight the run was made under, on a net of rows by cols from the north-west corner.
  * Each frame is rows x cols bytes, row by row from the north; the frames follow one another in base64.
  */
 export interface SkyFrames {
@@ -156,6 +156,8 @@ export interface SkyFrames {
   cloud: { everyHours: number; frames: number; cover: string };
   /** unsigned bytes of 0.1 mm an hour: the mean from a frame to the next */
   rain: { everyHours: number; frames: number; fall: string };
+  /** sunlight on level ground, unsigned bytes of 4 W/m2: the mean of the hour that begins with the frame */
+  sun: { everyHours: number; frames: number; light: string };
 }
 
 /**
