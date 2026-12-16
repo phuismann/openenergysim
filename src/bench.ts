@@ -165,7 +165,10 @@ export class Bench {
         put(r.id, r.np * real);
         put(`load ${r.id}`, r.demand * real);
       }
-      for (const n of snap.neighbours) if (border.has(n.id)) put(`border ${border.get(n.id)}`, n.np * real);
+      // What the neighbours make more or less of for the lines crosses the border too, as in the totals above.
+      snap.neighbours.forEach((n: { id: string; np: number }, j: number) => {
+        if (border.has(n.id)) put(`border ${border.get(n.id)}`, (n.np + (co.redispatch[co.regions.length + j] ?? 0)) * real);
+      });
     }
     const line = (key: string): Hourly => new Map([...acc].map(([h, e]) => [h, (e.v[key] ?? 0) / e.n]));
     return {
