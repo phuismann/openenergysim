@@ -1,0 +1,24 @@
+# Copies the newest results to the release "results" every hour: publish/downloads.mjs.
+name: downloads
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [publish/downloads.mjs, .github/workflows/downloads.yml]
+permissions:
+  contents: write
+concurrency: downloads
+jobs:
+  copy:
+    if: github.repository == 'phuismann/openenergysim'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node publish/downloads.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
