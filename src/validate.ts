@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { correct, problemsOf, readBase, readCorrections } from './dataset.ts';
 import { readDistricts } from './districts.ts';
+import { problemsOfVersion, readVersions } from './versions.ts';
 
 const base = readBase();
 const out: string[] = [];
@@ -29,5 +30,7 @@ if (districts.windPlaces.length !== base.windPlaces.length || base.windPlaces.so
 const corrections = readCorrections();
 for (const c of corrections) for (const p of problemsOf(c, base)) out.push(`corrections/${c.id}.json: ${p}`);
 if (!out.length) correct(base, corrections);
-console.log(out.length ? out.join('\n') : `${base.stations.length} stations, ${base.lines.length} lines, ${base.plants.length} plants and ${corrections.length} corrections are fine`);
+const versions = readVersions();
+for (const v of versions) for (const p of problemsOfVersion(v, base)) out.push(`versions/${v.id}.json: ${p}`);
+console.log(out.length ? out.join('\n') : `${base.stations.length} stations, ${base.lines.length} lines, ${base.plants.length} plants, ${corrections.length} corrections and ${versions.length} versions are fine`);
 process.exitCode = out.length ? 1 : 0;

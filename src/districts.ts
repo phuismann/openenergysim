@@ -28,19 +28,20 @@ export const landsIn = (p: { lon: number; lat: number }): string => (p.lon > 10.
 
 /**
  * MW installed by state and source: what the register counts in each municipality, the farms at sea,
- * and of lignite, hard coal and gas the named plants, raised to the whole country's figure.
+ * and of lignite, hard coal and gas the named plants, raised to the whole country's figure. `times`: how many times as
+ * much of each stands in another version of the country.
  */
-export function installedByState(root: string, d: Dataset): Record<string, Partial<Record<Source, number>>> {
+export function installedByState(root: string, d: Dataset, times: Partial<Record<Source | 'onshore' | 'offshore' | 'battery', number>> = {}): Record<string, Partial<Record<Source, number>>> {
   const out: Record<string, Partial<Record<Source, number>>> = Object.fromEntries(STATES.map((s) => [s, {}]));
-  const add = (state: string, k: Source, mw: number) => out[state] && (out[state][k] = (out[state][k] ?? 0) + mw);
+  const add = (state: string, k: Source, mw: number, of: keyof typeof times = k) => out[state] && (out[state][k] = (out[state][k] ?? 0) + mw * (times[of] ?? 1));
   for (const r of readJson<{ rows: Municipality[] }>(join(root, 'data', 'places', 'municipalities.json'))?.rows ?? []) {
     const state = STATES[Number(r[0].slice(0, 2)) - 1];
-    ([['solar', 6], ['wind', 7], ['biomass', 8], ['hydro', 9]] as const).forEach(([k, i]) => add(state, k, r[i]));
+    ([['solar', 6], ['wind', 7], ['biomass', 8], ['hydro', 9]] as const).forEach(([k, i]) => add(state, k, r[i], k === 'wind' ? 'onshore' : k));
   }
   const named = (fuel: string) => d.plants.reduce((a, p) => a + (p.fuel === fuel ? p.mw : 0), 0);
   const whole = Object.fromEntries((['lignite', 'coal', 'gas'] as const).map((f) => [f, d.installed[f] / named(f)]));
   for (const p of d.plants) {
-    if (p.fuel === 'offshore') add(landsIn(p), 'wind', p.mw);
+    if (p.fuel === 'offshore') add(landsIn(p), 'wind', p.mw, 'offshore');
     else if (p.fuel in whole) add(p.state, p.fuel as Source, p.mw * whole[p.fuel]);
   }
   for (const s of STATES) for (const k of Object.keys(out[s]) as Source[]) out[s][k] = Math.round(out[s][k]!);

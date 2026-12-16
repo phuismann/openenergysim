@@ -104,12 +104,14 @@ export function daysIn(since: number, until: number): Day[] {
  */
 export const CO2 = { lignite: 1119, coal: 860, gas: 394 } as const;
 
-/** g of CO2 from lignite, hard coal and gas for each kWh made in Germany, over the hours that are known. */
+/** g of CO2 from lignite, hard coal and gas for each kWh made in Germany, from what each made, the load and the net imports. */
+export const co2Of = (x: Record<SeriesKey, number>): number => (Object.entries(CO2) as [SeriesKey, number][]).reduce((a, [k, g]) => a + g * x[k], 0) / (x.load - x.net);
+
+/** The same over the hours that are known. */
 function co2(s: Record<SeriesKey, Hourly>, hours: number[]): number | null {
   const known = hours.filter((h) => ([...Object.keys(CO2), 'load', 'net'] as SeriesKey[]).every((k) => s[k].has(h)));
-  const sum = (k: SeriesKey) => known.reduce((a, h) => a + s[k].get(h)!, 0);
-  const made = sum('load') - sum('net');
-  return made > 0 ? Math.round((Object.entries(CO2) as [SeriesKey, number][]).reduce((a, [k, g]) => a + g * sum(k), 0) / made) : null;
+  const x = Object.fromEntries(SERIES.map((k) => [k, known.reduce((a, h) => a + (s[k].get(h) ?? 0), 0)])) as Record<SeriesKey, number>;
+  return x.load - x.net > 0 ? Math.round(co2Of(x)) : null;
 }
 
 /** A day's record without its frequency, or null while too little of it is measured. `now`: unix time. */

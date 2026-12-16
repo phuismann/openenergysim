@@ -1,0 +1,17 @@
+{
+  "name": {
+    "en": "Without coal",
+    "de": "Ohne Kohle"
+  },
+  "about": {
+    "en": "Without lignite and hard coal plants. Everything else as today: gas plants and the neighbours make up for it.",
+    "de": "Ohne Braunkohle- und Steinkohlekraftwerke. Alles andere wie heute: Gaskraftwerke und Nachbarländer springen ein."
+  },
+  "sources": [],
+  "by": "",
+  "date": "2026-12-17",
+  "set": {
+    "lignite": 0,
+    "coal": 0
+  }
+}
