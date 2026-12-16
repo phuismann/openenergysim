@@ -70,6 +70,8 @@ export interface Dataset {
   biomassMW: number;
   /** what stands of each by now, as a share of the fleet of 2025 that the engine has */
   built: { solar: number; wind_onshore: number; wind_offshore: number };
+  /** only in another version of the country (src/versions.ts): how many times as much of it there is */
+  scale?: Partial<Record<'lignite' | 'coal' | 'gas' | 'battery', number>>;
   /** for the map; the simulation has its own turbines */
   windPlaces: WindPlace[];
   corrections: Correction[];
@@ -332,4 +334,54 @@ export interface RunFile {
   lines: LineLoads;
   relief: Relief;
   sky: SkyFrames;
+  /** other versions of the country that were run beside it (versions.json); absent where there are none */
+  versions?: VersionNote[];
+}
+
+export type Words = { en: string; de: string };
+
+/** Another version of the country (data/versions): what it is about, and what it changed in this run. */
+export interface VersionNote {
+  id: string;
+  name: Words;
+  about: Words;
+  sources: string[];
+  by: string;
+  /**
+   * For the country as it is and for the version, over all hours of the run: GWh curtailed, the mean price in EUR/MWh,
+   * the renewable share of the load in percent, g of CO2 for each kWh made, GWh of net imports, and how many lines
+   * are over the limit they are held to at a time
+   */
+  figures: Record<'held' | 'price' | 'green' | 'co2' | 'net' | 'over', [today: number, version: number]>;
+}
+
+/** The run of a version, as a run file tells it. Beside it stands the country as it is, simulated too: nothing here is measured. */
+export interface VersionRun extends VersionNote {
+  /** MW that stand in the whole country, in place of what stands there today */
+  set: Record<string, number>;
+  /** the lines that are added: they follow after those of the grid file */
+  added: GridFile['lines'];
+  series: Record<SeriesKey, { model: number[]; today: number[] }>;
+  borders: Record<string, { model: number[]; today: number[] }>;
+  states: RunFile['states'];
+  /** of the grid file's lines and then the added ones */
+  lines: LineLoads;
+  /** less than in a run file: of each plan only the largest swaps and the fullest lines, and its sums (`moved`, `borders`) are left empty */
+  relief: Relief;
+  /** MW curtailed in the country as it is, hour by hour */
+  heldToday: number[];
+}
+
+/** versions.json: the versions, each with its run over the hours of a run file. */
+export interface VersionsFile {
+  contract: 1;
+  kind: 'versions';
+  generatedAt: string;
+  /** the grid file they change */
+  gridVersion: string;
+  /** a hash of data/versions */
+  of: string;
+  from: string;
+  hours: number;
+  versions: VersionRun[];
 }

@@ -74,6 +74,25 @@ edited by hand, so each change keeps its reason and its source.
 A corrected `circuits` needs its `mva` and `xpu` too. A line that runs at another voltage now takes `kv`, `from` and
 `to` together, because it joins other parts of the two substations: both stations must have that voltage.
 
+## Propose a version of Germany
+
+The model can run another Germany beside the one that exists. If you have an idea, open an issue and describe it in
+your own words. If you know the numbers, add the file yourself.
+
+A version is one file in `data/versions/`. Its name is the id, for example `without-coal.json`:
+
+| Field | What it holds |
+|---|---|
+| `name` | up to 40 letters, in English (`en`) and German (`de`) |
+| `about` | what is different, and what is not, up to 300 letters each |
+| `sources` | public pages with the numbers, such as a law or a plan. Empty for a thought of your own |
+| `by`, `date` | your name if you want it shown, and the day |
+| `set` | MW that stand in the whole country, in place of what stands there today: `solar`, `wind_onshore`, `wind_offshore`, `lignite`, `coal`, `gas`, `battery` |
+| `lines` | direct current lines that are added: `name`, `from` and `to` (380 kV substations in `data/grid/stations.geojson`), `mw`, `kv`, `cable`, `km`, and a rough `path` for the map |
+
+Change one thing at a time, so that it is clear what made the difference. `npm run validate` checks the file. If you need
+something that a version cannot change yet, open an issue.
+
 ## Where the right values are
 
 - **Plants:** the [Marktstammdatenregister](https://www.marktstammdatenregister.de/MaStR). It shows

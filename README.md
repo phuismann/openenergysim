@@ -9,9 +9,12 @@
 > **You are welcome to join, and so is your AI agent.** Point it to [AGENTS.md](AGENTS.md), which has the rules, the
 > checks and a few good first tasks. Please read what it wrote before you open a pull request.
 
-Germany's power grid as open data that anyone can correct: every 220 and 380 kV line, the power plants, the
-wind turbines, and what each municipality has of its own. A simulation runs on it every 15 minutes, from
-yesterday to tomorrow, and is set beside what was really measured.
+A model of Germany's power system that we build together. Its data is open and anyone can correct it: every 220 and
+380 kV line, the power plants, the wind turbines, and what each municipality has of its own. A simulation runs on it
+every 15 minutes, from yesterday to tomorrow, and is set beside what was really measured.
+
+Because it is a model and not only data, it can also show [a Germany that does not exist](#show-another-germany): with
+the planned north-south lines, with the wind and solar power of 2030, or without coal.
 
 **[See it run](https://www.powerstate-game.com/live/germany)** ·
 **[How it works](https://www.powerstate-game.com/live/germany/how-it-works)** ·
@@ -35,6 +38,26 @@ A correct value with a public source is the most useful thing you can give. You 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how, and where the right values are. For AI agents there is
 [AGENTS.md](AGENTS.md).
 
+## Show another Germany
+
+What if the new lines were there? What if there was no coal? A version of Germany is one small file in
+[data/versions](data/versions): what is different, in megawatts or in lines, and a sentence about it. Once it is merged,
+the model runs it every hour beside the country as it is, and the map shows both.
+
+```json
+{
+  "name": { "en": "Without coal", "de": "Ohne Kohle" },
+  "about": { "en": "Without lignite and hard coal plants. Everything else as today.", "de": "..." },
+  "sources": [],
+  "by": "your name, if you want it shown",
+  "date": "2026-12-17",
+  "set": { "lignite": 0, "coal": 0 }
+}
+```
+
+An idea is enough: [open an issue](https://github.com/phuismann/openenergysim/issues/new?template=version.md) and say
+what you want to see. [CONTRIBUTING.md](CONTRIBUTING.md#propose-a-version-of-germany) has what a version can change.
+
 ## What is here
 
 | Folder | What is in it |
@@ -43,6 +66,7 @@ A correct value with a public source is the most useful thing you can give. You 
 | `data/plants` | 1,422 plants and stores, every place with wind turbines, biomass by month |
 | `data/places` | 10,752 municipalities: people, solar, wind, biomass, hydro and batteries, and their outlines. The 400 districts |
 | `data/corrections` | What was corrected, each with its reason and its source |
+| `data/versions` | Other versions of Germany that run beside the country as it is |
 | `data/official` | The lines the operators found overloaded most often, to check the line loads against |
 | `src` | Everything around the simulation: weather, measured values, comparison, export, checks |
 | `contract` | The files that come out of it, for anyone who wants to build on them |
@@ -93,6 +117,9 @@ with its reason.
    less, and another place makes more.
 9. Put each finished day together (`src/days.ts`): what was measured, and what the model had made of it. That is the
    record of how well it does, day after day.
+10. Once an hour, run each version of Germany on the same inputs (`src/versions.ts`). Its neighbours trade as they do
+    today, and more or less as its price moves away from today's (`src/trade.ts`). New direct current lines are set so
+    that the other lines stay clear of their limits (`src/links.ts`).
 
 The weather of past hours is the newest forecast run that covers them, not a measurement.
 
@@ -107,6 +134,8 @@ The weather of past hours is the newest forecast run that covers them, not a mea
   loads of single lines are not public. The pattern can be checked against the lines the operators found
   overloaded most often (`npm run lines`). A single short line can be wrong, and some are: a district's
   power enters at all its substations, not at the real one.
+- **Not a plan for a version of Germany.** A version changes one thing for three days of today's weather. It has no costs
+  of building it, no new load, and no answer from the rest of Europe but the price at the border.
 - **Not all curtailment.** The grid has 220 and 380 kV only. What is held back for a smaller line is not in it, and one
   wrong line can hold back wind for no reason. The regulator's quarterly reports have the real sums.
 - **Not a measurement of single municipalities.** What one needs is shared from its state's load by people, so a

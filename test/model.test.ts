@@ -2,21 +2,23 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { correct, problemsOf, readBase } from '../src/dataset.ts';
+import { correct, FLEET, problemsOf, readBase } from '../src/dataset.ts';
 import { daysIn, midnight, recordOf, type Kept } from '../src/days.ts';
 import { installedByState, landsIn, readDistricts, smallSolar } from '../src/districts.ts';
 import { fromEdm, toEdm, type EdmElement } from '../src/edm.ts';
 import { inside } from '../src/geo.ts';
 import { lineEnds, packLoads, shownLines } from '../src/lines.ts';
+import { setLinks } from '../src/links.ts';
 import { BORDERS, hourly, score, tradeOf, type Hourly, type Measured } from '../src/measured.ts';
 import { placesFiles, readOutlines } from '../src/places.ts';
 import { dayPrices } from '../src/plants.ts';
 import { readyOf } from '../src/ready.ts';
 import { pair, share } from '../src/relief.ts';
 import { DAY, H, hourOf2025, layWindow } from '../src/time.ts';
-import { agreedTrade, lastKnown, settle, type Neighbour, type Offer } from '../src/trade.ts';
+import { agreedTrade, lastKnown, settle, settleVersion, type Neighbour, type Offer } from '../src/trade.ts';
 import { SERIES, type Correction, type Plant, type SeriesKey } from '../src/types.ts';
 import { plantOf } from '../src/units.ts';
+import { problemsOfVersion, readVersions, versionOf } from '../src/versions.ts';
 import { mapWind } from '../src/weather.ts';
 
 const T = (s: string) => Date.parse(s) / 1000;
@@ -322,4 +324,55 @@ test('a hole in a ring is outside', () => {
   const rings = [[0, 0, 10, 0, 10, 10, 0, 10, 0, 0], [4, 4, 6, 4, 6, 6, 4, 6, 4, 4]];
   assert.ok(inside(rings, 2, 2));
   assert.ok(!inside(rings, 5, 5));
+});
+
+test('a link takes power off the line that gets full, and no more than it is built for', () => {
+  // Two ways from north to south: a line with 900 of 1,000 MW, another nearly empty, and a link beside them that takes half from each.
+  const felt = [Float64Array.of(-0.5, -0.5)];
+  const [mw] = setLinks([900, 100], [1000, 1000], felt, [2000]);
+  assert.ok(Math.abs(900 - 0.5 * mw - 600) < 25, `${mw} MW`);
+  assert.deepEqual(setLinks([3000, 100], [1000, 1000], felt, [500]), [500]);
+  assert.ok(Math.abs(setLinks([300, 100], [1000, 1000], felt, [2000])[0]) < 1e-9, 'it stands still while there is room');
+  assert.ok(setLinks([-900, -100], [1000, 1000], felt, [2000])[0] < 0, 'it carries the other way too');
+});
+
+test('the neighbours of another version trade as they do today until its price moves', () => {
+  const offer = (mw: number, more = 0): Offer => ({ base: -50_000, prices: [10, 60, 90], mw: [mw, 20_000, 20_000 + more] });
+  const abroad: Neighbour[] = [
+    { agreed: -3000, price: 70, cap: 5000, rise: 0.002 },
+    { agreed: 1000, price: 95, cap: 2000, rise: 0.005 },
+  ];
+  const today = settle([offer(30_000)], abroad);
+  const same = settleVersion([offer(30_000)], abroad, today);
+  assert.ok(Math.abs(same.price - today.price) < 0.01);
+  same.trade.forEach((mw, i) => assert.ok(Math.abs(mw - abroad[i].agreed) < 5));
+  const windy = settleVersion([offer(45_000)], abroad, today);
+  assert.ok(windy.price < today.price);
+  assert.deepEqual(windy.trade.map((mw) => Math.round(mw)), [-5000, -2000], 'cheap power goes out, as much as the borders carry');
+  assert.ok(Math.abs(windy.sent[0] + windy.trade[0] + windy.trade[1]) < 5, 'and what is made is used');
+});
+
+test('a version changes one thing and leaves the country as it is', () => {
+  const all = readVersions();
+  assert.ok(all.length >= 4);
+  for (const v of all) assert.deepEqual(problemsOfVersion(v, base), [], v.id);
+  const lines = versionOf(base, all.find((v) => v.lines && !v.set)!);
+  assert.deepEqual(lines.lines.slice(0, base.lines.length), base.lines);
+  assert.ok(lines.lines.slice(base.lines.length).every((l) => l.hvdc && /^N\d{4}$/.test(l.id)));
+  assert.notEqual(lines.version, base.version);
+  const calm = versionOf(base, { ...all[0], lines: undefined, set: { wind_onshore: FLEET.wind_onshore, coal: 0 } });
+  assert.equal(calm.built.wind_onshore, 1);
+  assert.equal(calm.built.solar, base.built.solar);
+  assert.deepEqual(calm.scale, { coal: 0 });
+  assert.equal('scale' in base, false, 'the country as it is keeps its version');
+});
+
+test('a wrong version is refused', () => {
+  const [good] = readVersions().filter((v) => v.lines && !v.set);
+  const wrong = (x: object) => problemsOfVersion({ ...good, ...x }, base).length;
+  assert.equal(wrong({}), 0);
+  assert.ok(wrong({ id: 'With Spaces' }) && wrong({ name: { en: 'x' } }) && wrong({ sources: ['http://a'] }) && wrong({ lines: undefined }));
+  assert.ok(wrong({ set: { nuclear: 1 } }) && wrong({ set: { solar: -1 } }) && wrong({ set: { solar: '9' } }));
+  const [line] = good.lines!;
+  assert.ok(wrong({ lines: [{ ...line, to: 'S9999' }] }) && wrong({ lines: [{ ...line, mw: 1e6 }] }) && wrong({ lines: [{ ...line, path: [[9, 50], [10, 51]] }] }));
 });

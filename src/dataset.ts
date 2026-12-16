@@ -33,6 +33,8 @@ export function readCorrections(): Correction[] {
  */
 const BUILT = { solar: 0.151, wind_onshore: 0.075, wind_offshore: 0.192 };
 const FLEET_OF = Date.UTC(2025, 6, 1) / 1000;
+/** MW of that fleet. */
+export const FLEET = { solar: 100_600, wind_onshore: 65_700, wind_offshore: 9_200 };
 
 /** The dataset before any correction, as it stands in the month of `at`. */
 export function readBase(at = Date.now() / 1000): Dataset {
@@ -52,7 +54,7 @@ export function readBase(at = Date.now() / 1000): Dataset {
   return stamp({ stations, lines, plants, installed: p.installedMW, biomassMW: read('plants/biomass-months.json').monthsMW[day.getUTCMonth()], built, windPlaces: read('plants/wind-places.json').places, corrections: [], version: '' });
 }
 
-function stamp(d: Dataset): Dataset {
+export function stamp(d: Dataset): Dataset {
   const { version: _, ...rest } = d;
   return { ...d, version: createHash('sha256').update(JSON.stringify(rest)).digest('hex').slice(0, 10) };
 }

@@ -1,0 +1,21 @@
+{
+  "name": {
+    "en": "Wind and sun of 2030",
+    "de": "Wind und Sonne von 2030"
+  },
+  "about": {
+    "en": "With the wind and solar power that German law sets as the target for 2030: 115 GW of wind on land, 30 GW at sea and 215 GW of solar. Grid, other plants and load as today.",
+    "de": "Mit dem Wind- und Solarausbau, den das Gesetz für 2030 vorsieht: 115 GW Wind an Land, 30 GW auf See und 215 GW Solar. Netz, übrige Kraftwerke und Verbrauch wie heute."
+  },
+  "sources": [
+    "https://www.gesetze-im-internet.de/eeg_2014/__4.html",
+    "https://www.gesetze-im-internet.de/windseeg/__1.html"
+  ],
+  "by": "",
+  "date": "2026-12-17",
+  "set": {
+    "wind_onshore": 115000,
+    "wind_offshore": 30000,
+    "solar": 215000
+  }
+}

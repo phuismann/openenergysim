@@ -62,6 +62,13 @@ Details that are easy to get wrong:
 - A new number of circuits changes `mva` and `xpu` with it. From 1 circuit to 2, double `mva` and halve `xpu`.
 - `by` is public. Leave it empty unless the person you work for wants their name there.
 
+## Add a version of Germany
+
+A version is one file in `data/versions` (CONTRIBUTING.md has the fields). Take each number from a public plan or law and
+name the page in `sources`. A number that the person you work for made up is fine too, but then `about` must say that it
+is an assumption. Give both languages. Run `npm run validate`. You cannot run the model, so do not write what the result
+will be.
+
 ## Change the code
 
 - The comment at the top of each file in `src` says what the file does.
@@ -95,6 +102,8 @@ In the description, say:
   has the mean error of each finished day in MW, as `series.<source>.score.mae`. `score` is null on days the model did
   not run. Take a source with a large error over several days and compare its largest plants with the
   [Marktstammdatenregister](https://www.marktstammdatenregister.de/MaStR).
+- **A version that is missing.** Ideas: ten times the batteries of today (`battery`), only half of the gas plants, the
+  network development plan for 2037, or a third SuedLink. One file each, with a source for its numbers.
 - **New elements.** `npm run import` leaves out a line or a plant that is not in the data yet. There is no file format
   for additions so far, so open an issue with your proposal before you write code (`src/edm.ts`, `src/edm-import.ts`).
 

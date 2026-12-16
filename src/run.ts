@@ -8,6 +8,7 @@
  *
  * Meant to be started every quarter of an hour. It keeps the country's state by day, so a run is
  * seconds; the first on a new dataset founds the country on 1 January and takes about a minute.
+ * Once an hour the other versions of the country are run beside it (versions.ts).
  */
 import { join } from 'node:path';
 import { Bench, keepTuning, keptTuning, tuneGas, tuneWeather, windConfig, type Conditions } from './bench.ts';
@@ -24,6 +25,7 @@ import { readyOf } from './ready.ts';
 import { DAY, H, iso, layWindow } from './time.ts';
 import { EDITABLE, SERIES, SOURCES, type Dataset, type GridFile, type Pair, type Plant, type RunFile, type Score, type SeriesKey } from './types.ts';
 import { unitsFile } from './units.ts';
+import { versionsFile } from './versions.ts';
 import { forecastRuns } from './weather.ts';
 
 const CREDITS = [
@@ -34,6 +36,8 @@ const CREDITS = [
   'Municipalities: © BKG (2025) dl-de/by-2-0; © Statistisches Bundesamt',
 ];
 
+/** Minutes after which the versions of the country wait for the next run: a new dataset takes its time. */
+const VERSIONS_BEFORE = 4;
 /** Days of measured values a run reads. */
 const BACK = 8;
 /** The days before the first one shown that say how the forecast's wind and the sun are read. */
@@ -132,6 +136,18 @@ const days = await daysFile(m, today - back * DAY, from + DAY, ['Measured: Energ
 if (days) writeNew('days.json', days);
 const units = await unitsFile(data, from, offline, ['Units and their output: Bundesnetzagentur | SMARD.de (CC BY 4.0)']);
 if (units) writeNew('units.json', units);
+// Last, and never in the way of the run itself: what fails here is told, and the page shows the country as it is.
+if (performance.now() - t0 < VERSIONS_BEFORE * 60_000)
+  try {
+    const versions = versionsFile({ bench, data, base, ready, measured: m, conditions: c, begin: tuneFrom, from, to, districts: districts.rows, today: sim }, at, console.log);
+    if (versions?.versions.length) {
+      writeNew('versions.json', versions);
+      run.versions = versions.versions.map(({ id, name, about, sources, by, figures }) => ({ id, name, about, sources, by, figures }));
+      writeWhole(join(ROOT, 'out', 'run.json'), JSON.stringify(run));
+    }
+  } catch (e) {
+    console.error(`versions: ${(e as Error).stack}`);
+  }
 
 /**
  * Where a page sends suggestions, once anyone can open it: while the project is private its address leads

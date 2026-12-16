@@ -2,7 +2,7 @@
  * Copy the newest results to this project's release "results", where anyone can download them. GitHub starts it every
  * hour (.github/workflows/downloads.yml). It reads what the map reads, so the files are at most about an hour older.
  *
- * All files or none: a grid file that does not belong to the run is not copied. While the source does not answer, the
+ * All files or none, but the versions may be missing: a grid file that does not belong to the run is not copied. While the source does not answer, the
  * last copy stays; only a copy older than a day makes the job fail, so that one bad hour sends no mail to anybody.
  */
 import { createHash } from 'node:crypto';
@@ -13,6 +13,7 @@ const REPO = process.env.GITHUB_REPOSITORY;
 const TOKEN = process.env.GITHUB_TOKEN;
 const TAG = 'results';
 const FILES = ['run', 'grid', 'days', 'units', 'municipalities', 'outlines', 'energydatamodel'];
+const MAYBE = ['versions'];
 const OLD_AFTER = 24 * 3600_000;
 const ABOUT = `The newest results of the simulation, copied every hour. \`contract/README.md\` describes each file.
 
@@ -37,9 +38,10 @@ async function github(method, url, body, type = 'application/json') {
 /** The files as they came, or what is wrong with them. */
 async function newest() {
   const got = new Map();
-  for (const f of FILES) {
+  for (const f of [...FILES, ...MAYBE]) {
     try {
       const res = await fetch(`${SOURCE}/${f}.json`, { signal: AbortSignal.timeout(60_000) });
+      if (!res.ok && MAYBE.includes(f)) continue;
       if (!res.ok) return `${f}.json: HTTP ${res.status}`;
       const bytes = Buffer.from(await res.arrayBuffer());
       const json = JSON.parse(bytes.toString('utf8'));

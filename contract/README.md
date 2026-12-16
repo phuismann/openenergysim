@@ -35,6 +35,22 @@ New fields may be added without raising it.
 - `tuning`: the values set on the days before, and from which hours: the wind and the sun factor on up to a week, the gas
   price on the last day. Null if there were too few.
 - `gridVersion`: the `version` of the grid file it ran on. A reader loads `grid.json` again when it changes.
+- `versions`: other versions of Germany that were run beside it: name, description, sources and what they changed. Their
+  runs are in `versions.json`. Absent where there are none.
+
+**versions.json**, new once an hour
+
+- `versions`: one entry for each file in `data/versions`, over the same hours (`from`, `hours`) as the run file and on the
+  same weather and load. Nothing in it is measured.
+- `series` and `borders`: `model` is the version, `today` the country as it is, both simulated in the same minute. Show
+  `today` as today's model, never as a measurement.
+- `figures`: `[today, version]` over all hours: GWh curtailed (`held`), mean price in EUR/MWh, renewable share of the load
+  in percent (`green`), g of CO2 for each kWh made in Germany (imports are not in it), GWh of net imports, and how many
+  lines are over their limit at a time (`over`). `heldToday` is MW curtailed today, hour by hour.
+- `added`: the lines that the version adds, in the shape of the grid file's. `lines` holds first the lines of `grid.json`
+  in their order and then these.
+- `states`, `lines` and `relief` are as in the run file. `relief` is shorter: the largest swaps and the fullest lines only.
+- A reader shows a version only where its `from` and `gridVersion` are those of the run file.
 
 **days.json**, new once a day, and while the operators still correct their figures of the last week
 

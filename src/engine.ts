@@ -110,6 +110,10 @@ export function putDataset(E: Engine, d: Dataset, base: Dataset, ready: Ready | 
       for (const m of models) split(m, kind, runs, 1 - runs, kind);
     }
   }
+  for (const [fuel, times] of Object.entries(d.scale ?? {})) {
+    if (fuel === 'battery') for (const m of models) m.store = [m.store[0] * times, m.store[1] * times, m.store[2]];
+    else for (const m of models) for (const f of m.firm) if (MODEL_KINDS[fuel].includes(f[3])) f[1] *= times;
+  }
   const fleet: Record<string, number> = { pv: d.built.solar * PUBLIC_SUN, onshore: d.built.wind_onshore, offshore: d.built.wind_offshore };
   for (const m of models) {
     for (const w of m.weather) w[5] *= fleet[w[9]] ?? 1;

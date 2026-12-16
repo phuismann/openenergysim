@@ -3,13 +3,14 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { engineFile, engineVersion, loadEngine, putDataset, ROOT, RULES, type Engine } from './engine.ts';
 import { LINES_EVERY } from './lines.ts';
+import { steerLinks } from './links.ts';
 import { CACHE, readJson, writeWhole } from './net.ts';
 import { BORDERS, type Hourly, type Measured } from './measured.ts';
 import { spreadPlants, storesByDay } from './plants.ts';
 import { DAY, H, hourOf2025, iso, YEAR_START } from './time.ts';
 import type { Ready } from './ready.ts';
 import { ReliefWatch } from './relief.ts';
-import { agreedTrade, lastKnown, tradeAsAgreed, type Agreed } from './trade.ts';
+import { agreedTrade, lastKnown, tradeAsAgreed, type Agreed, type HourPrices } from './trade.ts';
 import { SOURCES, type Dataset, type District, type Line, type SeriesKey, type SkyFrames, type Source } from './types.ts';
 import { Sky, type ForecastRun, type WindConfig } from './weather.ts';
 
@@ -48,6 +49,9 @@ export class Bench {
   private panels: { state: Engine; roofs: number; parks: { unit: number[]; mw: number }[] }[] = [];
   private sunFactor = 1;
   private agreed: Agreed = new Map();
+  /** the prices of the country as it is, by the engine's hour; another version of it trades by them */
+  private prices = new Map<number, HourPrices>();
+  private version = false;
   private luxembourg: Hourly = new Map();
 
   private constructor(E: Engine) {
@@ -65,7 +69,9 @@ export class Bench {
     return new Bench(await loadEngine());
   }
 
-  use(d: Dataset, base: Dataset, ready: Ready | null): { notSimulated: string[] } {
+  /** `version`: another version of the country, beside the one that ran before it. */
+  use(d: Dataset, base: Dataset, ready: Ready | null, version = false): { notSimulated: string[] } {
+    this.version = version;
     const done = putDataset(this.E, d, base, ready);
     this.panels = this.E.MODELS_2025.map((state: Engine) => ({ state, roofs: state.rooftopMW, parks: state.weather.filter((w: unknown[]) => w[9] === 'pv').map((unit: number[]) => ({ unit, mw: unit[5] })) }));
     this.shine(this.sunFactor);
@@ -118,7 +124,8 @@ export class Bench {
     if (!co) throw new Error('the kept state does not open');
     spreadPlants(co);
     storesByDay(co, this.dap);
-    tradeAsAgreed(co, this.E.NATIONAL_SCALE, this.agreed);
+    tradeAsAgreed(co, this.E.NATIONAL_SCALE, this.agreed, this.prices, !this.version);
+    steerLinks(co);
     return co;
   }
 

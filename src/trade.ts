@@ -76,12 +76,30 @@ function meet(left: (price: number) => number): number {
 }
 
 /** The exchange's price for an hour, and MW each state sends out when what was agreed is delivered. */
-export function settle(states: Offer[], neighbours: Neighbour[]): { price: number; sent: number[] } {
+export function settle(states: Offer[], neighbours: Neighbour[]): HourPrices & { sent: number[] } {
   const home = (price: number) => states.reduce((a, s) => a + gives(s, price), 0);
   const price = meet((p) => home(p) + neighbours.reduce((a, n) => a + sells(n, p), 0));
   const agreed = neighbours.reduce((a, n) => a + n.agreed, 0);
   const last = meet((p) => home(p) + agreed);
-  return { price, sent: states.map((s) => gives(s, last)) };
+  return { price, last, sent: states.map((s) => gives(s, last)) };
+}
+
+/** Two prices of an hour in the country as it is: the exchange's, and the one at which its own plants deliver what was agreed, EUR/MWh. */
+export interface HourPrices {
+  price: number;
+  last: number;
+}
+
+/**
+ * The same for another version of the country, whose plants or stores differ: nobody agreed any trade with that one.
+ * Its neighbours trade as they did with the country as it is (`today`), and more or less as its price moves away from
+ * today's. Without a change that is today's trade.
+ */
+export function settleVersion(states: Offer[], neighbours: Neighbour[], today: HourPrices): HourPrices & { sent: number[]; trade: number[] } {
+  const home = (price: number) => states.reduce((a, s) => a + gives(s, price), 0);
+  const trade = (price: number) => neighbours.map((n) => sells({ ...n, price: today.last }, price));
+  const last = meet((p) => home(p) + trade(p).reduce((a, mw) => a + mw, 0));
+  return { price: Math.max(LOWEST, today.price + last - today.last), last, sent: states.map((s) => gives(s, last)), trade: trade(last) };
 }
 
 /** MW into Germany from each of the engine's markets, by the hour of its year; NaN where nothing is known. */
@@ -117,8 +135,11 @@ export function lastKnown(s: Hourly, at: number): number {
 /**
  * From now on this country trades as agreed. In hours for which nothing is known the engine's own auction stands:
  * that is how the country lives through the months before the days that are shown.
+ *
+ * `prices`: the prices of each of the engine's hours. A run of the country as it is writes them down (`keep`); a run of another
+ * version of it reads them, and trades by `settleVersion`.
  */
-export function tradeAsAgreed(co: Engine, scale: number, agreed: Agreed): void {
+export function tradeAsAgreed(co: Engine, scale: number, agreed: Agreed, prices: Map<number, HourPrices> = new Map(), keep = true): void {
   const market = co.market;
   const { net, neighbourDefs: abroad, branches } = market;
   const states: number = market.regionCount;
@@ -141,11 +162,14 @@ export function tradeAsAgreed(co: Engine, scale: number, agreed: Agreed): void {
       cap: cap[i],
       rise: (DEPTH * n.basePrice) / cap[i],
     })) as Neighbour[];
-    const { price, sent } = settle(bids.slice(0, states).map((b) => b.curve), neighbours);
+    const offers = bids.slice(0, states).map((b) => b.curve);
+    const today = keep ? undefined : prices.get(hour);
+    const { price, last, sent, trade } = today ? settleVersion(offers, neighbours, today) : { ...settle(offers, neighbours), trade: neighbours.map((n) => n.agreed) };
+    if (keep) prices.set(hour, { price, last });
     const flow = new Float64Array(branches.length);
-    cables.forEach((own: { k: number; cap: number; way: number }[], i: number) => own.forEach((b) => (flow[b.k] = (b.way * neighbours[i].agreed * b.cap) / cap[i])));
+    cables.forEach((own: { k: number; cap: number; way: number }[], i: number) => own.forEach((b) => (flow[b.k] = (b.way * trade[i] * b.cap) / cap[i])));
     return {
-      np: Float64Array.from([...sent, ...neighbours.map((n) => n.agreed)]),
+      np: Float64Array.from([...sent, ...trade]),
       price: Float64Array.from([...sent.map(() => price), ...neighbours.map((n) => n.price)]),
       flow,
       shadow: new Float64Array(branches.length),
