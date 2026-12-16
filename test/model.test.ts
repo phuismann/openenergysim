@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { correct, problemsOf, readBase } from '../src/dataset.ts';
+import { daysIn, midnight, recordOf, type Kept } from '../src/days.ts';
 import { installedByState, landsIn, readDistricts, smallSolar } from '../src/districts.ts';
 import { fromEdm, toEdm, type EdmElement } from '../src/edm.ts';
 import { inside } from '../src/geo.ts';
@@ -12,7 +13,7 @@ import { placesFiles, readOutlines } from '../src/places.ts';
 import { readyOf } from '../src/ready.ts';
 import { pair, share } from '../src/relief.ts';
 import { DAY, H, hourOf2025, layWindow } from '../src/time.ts';
-import type { Correction, Plant } from '../src/types.ts';
+import { SERIES, type Correction, type Plant, type SeriesKey } from '../src/types.ts';
 import { plantOf } from '../src/units.ts';
 import { mapWind } from '../src/weather.ts';
 
@@ -54,6 +55,42 @@ test('what the plants can do is read before the hours shown, never from them', (
   const m = { series: { lignite: line(9000, 99), coal: line(5000, 99999), gas: line(8000, 1) }, rest: line(5000, 0) } as unknown as Measured;
   assert.deepEqual(readyOf(m, until), { lignite: 9023, coal: 5023, gas: 8023, gasLeast: 8000, rest: 5012 });
   assert.equal(readyOf(m, until - 6 * DAY), null, 'two days are too few');
+});
+
+test('a day runs from midnight to midnight in Germany, and the clocks change its length', () => {
+  assert.equal(midnight('2026-12-15'), T('2026-12-14T23:00Z'));
+  assert.equal(midnight('2027-07-01'), T('2027-06-30T22:00Z'));
+  const days = (since: string, until: string) => daysIn(T(since), T(until)).map((d) => [d.date, d.hours]);
+  assert.deepEqual(days('2026-10-24T00:00Z', '2026-10-27T00:00Z'), [['2026-10-25', 25], ['2026-10-26', 24]]);
+  assert.deepEqual(days('2027-03-27T12:00Z', '2027-03-29T22:00Z'), [['2027-03-28', 23], ['2027-03-29', 24]]);
+});
+
+test('a finished day is put together from two days UTC, and waits for its last hour', () => {
+  const [day] = daysIn(T('2026-12-14T23:00Z'), T('2026-12-15T23:00Z'));
+  const hours = Array.from({ length: 24 }, (_, i) => day.from + i * H);
+  const flat = (mw: Record<string, number>) => Object.fromEntries(SERIES.map((k) => [k, mw[k] ?? 0])) as Record<SeriesKey, number>;
+  const [real, model] = [flat({ load: 50_000, net: -10_000, lignite: 10_000, gas: 5000, price: 80.26 }), flat({ load: 52_000, net: -8000, lignite: 9000, gas: 5000, price: 90 })];
+  const measured = (known: number[]) => ({ series: Object.fromEntries(SERIES.map((k) => [k, new Map(known.map((h) => [h, real[k]]))])) as Record<SeriesKey, Hourly>, borders: { DK: new Map(known.map((h): [number, number] => [h, -1000])) } });
+  const kept = (d: number): Kept => ({
+    gridVersion: d === T('2026-12-15T00:00Z') ? 'new' : 'old',
+    series: Object.fromEntries(SERIES.map((k) => [k, new Array(24).fill(model[k])])) as Kept['series'],
+    borders: { DK: new Array(24).fill(-900) },
+    held: { Nordfriesland: new Array(24).fill(d === T('2026-12-15T00:00Z') ? 100 : 1000), Aurich: new Array(24).fill(10) },
+  });
+  const night = T('2026-12-16T01:00Z');
+  const r = recordOf(day, measured(hours), kept, night)!;
+  assert.deepEqual([r.date, r.from, r.hours, r.gridVersion], ['2026-12-15', '2026-12-14T23:00:00Z', 24, 'new']);
+  assert.deepEqual([r.series.load.score!.hours, r.series.load.score!.mae, r.series.price.measured[0]], [24, 2000, 80.3]);
+  assert.deepEqual(r.borders, { DK: [-24_000, -21_600] });
+  assert.deepEqual([r.held[0], r.held[1], r.heldMost], [1010, 110, [['Nordfriesland', 3300], ['Aurich', 240]]]);
+  const grams = (lignite: number) => Math.round((lignite * 1119 + 5000 * 394) / 60_000);
+  assert.deepEqual([r.co2.measured, r.co2.model, r.co2.hourly.length, r.co2.hourly[7]], [grams(10_000), grams(9000), 24, grams(10_000)]);
+
+  const alone = recordOf(day, measured(hours), () => null, night)!;
+  assert.deepEqual([alone.gridVersion, alone.series.load.score, alone.series.load.model[5], alone.held[5], alone.borders.DK[1], alone.co2.model], [null, null, null, null, null, null]);
+  assert.equal(recordOf(day, measured(hours.slice(0, -1)), kept, night), null, 'the last hour is not there yet');
+  assert.equal(recordOf(day, measured(hours.slice(0, -1)), kept, night + DAY)!.series.load.measured[23], null, 'a day later nobody will send it');
+  assert.equal(recordOf(day, measured(hours.slice(0, 12)), kept, night + DAY), null);
 });
 
 test('every municipality has people, plant of a likely size, and its middle inside its outline', () => {

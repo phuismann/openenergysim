@@ -140,7 +140,7 @@ export interface GridFile {
 }
 
 /**
- * The wind and cloud the run was made under, on a net of rows by cols from the north-west corner.
+ * The wind, cloud and rain the run was made under, on a net of rows by cols from the north-west corner.
  * Each frame is rows x cols bytes, row by row from the north; the frames follow one another in base64.
  */
 export interface SkyFrames {
@@ -154,6 +154,8 @@ export interface SkyFrames {
   wind: { everyHours: number; frames: number; u: string; v: string };
   /** unsigned bytes, 0 clear to 200 covered */
   cloud: { everyHours: number; frames: number; cover: string };
+  /** unsigned bytes of 0.1 mm an hour: the mean from a frame to the next */
+  rain: { everyHours: number; frames: number; fall: string };
 }
 
 /**
@@ -233,6 +235,37 @@ export interface UnitsFile {
   plants: Record<string, { company: string; units: PlantUnit[] }>;
   /** what the model made in the days up to the run file's first hour, MW by source, null where it did not run */
   model: { from: string; hours: number; series: Partial<Record<SeriesKey, (number | null)[]>> };
+}
+
+/** A finished day, from midnight to midnight in Germany. */
+export interface DayRecord {
+  /** 2026-12-15 */
+  date: string;
+  /** its first hour, and how many it has: 23 or 25 when the clocks change */
+  from: string;
+  hours: number;
+  /** the dataset the model ran on; null on a day it did not run: its values are then null too */
+  gridVersion: string | null;
+  /** as in the run file, over the day's hours */
+  series: Record<SeriesKey, Pair & { score: Score | null }>;
+  /** MWh into Germany over the day, by neighbour */
+  borders: Record<string, [measured: number | null, model: number | null]>;
+  /** MW of wind and sun that the model curtailed, hour by hour, and the places with the most of it, in MWh */
+  held: (number | null)[];
+  heldMost: [name: string, mwh: number][];
+  /** g of CO2 from lignite, hard coal and gas for each kWh made in Germany: over the day, and hour by hour as measured */
+  co2: { measured: number | null; model: number | null; hourly: (number | null)[] };
+  /** Hz: the lowest and the highest second of the day, and when */
+  frequency: { low: [hz: number, at: string]; high: [hz: number, at: string] } | null;
+}
+
+/** days.json: the last finished days, the newest last. */
+export interface DaysFile {
+  contract: 1;
+  kind: 'days';
+  generatedAt: string;
+  credits: string[];
+  days: DayRecord[];
 }
 
 /** [official key, name, lon, lat, people, km2, MW of solar, wind, biomass, hydro and batteries, wind turbines] */
