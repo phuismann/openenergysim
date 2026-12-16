@@ -27,7 +27,7 @@ New fields may be added without raising it.
     as many MW more in its place: `held` (wind and sun), `plants` or `border` (trade with a neighbour). `moved` and
     `borders` are the sums by place and by neighbour.
   - The grid has 220 and 380 kV only, so a bottleneck in a smaller line is not in it.
-- `sky`: the wind at 100 m, the cloud and the rain the run was made under, as base64 bytes (`SkyFrames` in
+- `sky`: the wind at 100 m, the cloud, the rain and the sunlight the run was made under, as base64 bytes (`SkyFrames` in
   `src/types.ts`). The wind is the model's input, so it carries the tuned wind factor.
 - `tuning`: the two values set on the day before, and from which hours. Null if there were too few.
 - `gridVersion`: the `version` of the grid file it ran on. A reader loads `grid.json` again when it changes.
