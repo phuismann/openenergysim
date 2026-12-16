@@ -102,9 +102,9 @@ error is in the data: the rules of the model cause some of it.
 
 ## Change the code
 
-Read [README.md](README.md) first. The code is under the MIT licence, and so is what you add to it. Before a pull
-request: `npm run typecheck`, `npm test` and
-`npm run validate`. The engine is private, so without it you can run these three but not the
+Read [README.md](README.md) first. If you work with an AI agent, give it [AGENTS.md](AGENTS.md). The code
+is under the MIT licence, and so is what you add to it. Before a pull request: `npm run typecheck`, `npm test` and
+`npm run validate`. The engine is not public yet, so you can run these three but not the
 simulation. A change to the two published files must keep to [contract/README.md](contract/README.md).
 
 ## Licences

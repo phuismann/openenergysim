@@ -1,5 +1,14 @@
 # Open Energy Sim
 
+> [!WARNING]
+> ## Under heavy development
+>
+> This project started in December 2026 and changes a lot. Data, code and file formats can still change, and some of
+> the results are wrong. Check a number before you rely on it.
+>
+> **You are welcome to join, and so is your AI agent.** Point it to [AGENTS.md](AGENTS.md), which has the rules, the
+> checks and a few good first tasks. Please read what it wrote before you open a pull request.
+
 Germany's power grid as open data that anyone can correct: every 220 and 380 kV line, the power plants, the
 wind turbines, and what each municipality has of its own. A simulation runs on it every 15 minutes, from
 yesterday to tomorrow, and is set beside what was really measured.
@@ -7,6 +16,11 @@ yesterday to tomorrow, and is set beside what was really measured.
 **[See it run](https://www.powerstate-game.com/live/germany)** ·
 **[How it works](https://www.powerstate-game.com/live/germany/how-it-works)** ·
 [auf Deutsch](https://www.powerstate-game.com/de/live/deutschland)
+
+## Goals
+
+- Rapid development of an open German energy system model, for experimentation, discussion and a little bit of fun.
+- The simulation engine is to be made public later as well.
 
 ## Correct something
 
@@ -18,7 +32,8 @@ A correct value with a public source is the most useful thing you can give. You 
   [Energy Data Model](https://www.energydatamodel.org/) format.
 - **As a file:** add one to [data/corrections](data/corrections) and open a pull request.
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how, and where the right values are.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how, and where the right values are. For AI agents there is
+[AGENTS.md](AGENTS.md).
 
 ## What is here
 
@@ -41,11 +56,11 @@ The newest results can be read from anywhere, without a key:
 [Energy Data Model](https://github.com/phuismann/openenergysim/releases/download/data/energydatamodel.json).
 [contract/README.md](contract/README.md) describes them. An API to get, correct and add data is planned.
 
-## The engine is not here
+## The engine is not here yet
 
 The simulation runs on the engine of [Powerstate](https://www.powerstate-game.com), an energy tycoon game. That
-engine is private. Without it you can use and correct all of the data, check your changes and work on
-everything in `src`, but not make a run yourself:
+engine is still private and is to be made public later. Until then you can use and correct all of the data, check
+your changes and work on everything in `src`, but not make a run yourself:
 
 ```
 npm install
