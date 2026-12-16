@@ -8,11 +8,13 @@ import { installedByState, landsIn, readDistricts, smallSolar } from '../src/dis
 import { fromEdm, toEdm, type EdmElement } from '../src/edm.ts';
 import { inside } from '../src/geo.ts';
 import { lineEnds, packLoads, shownLines } from '../src/lines.ts';
-import { hourly, score, type Hourly, type Measured } from '../src/measured.ts';
+import { BORDERS, hourly, score, tradeOf, type Hourly, type Measured } from '../src/measured.ts';
 import { placesFiles, readOutlines } from '../src/places.ts';
+import { dayPrices } from '../src/plants.ts';
 import { readyOf } from '../src/ready.ts';
 import { pair, share } from '../src/relief.ts';
 import { DAY, H, hourOf2025, layWindow } from '../src/time.ts';
+import { agreedTrade, lastKnown, settle, type Neighbour, type Offer } from '../src/trade.ts';
 import { SERIES, type Correction, type Plant, type SeriesKey } from '../src/types.ts';
 import { plantOf } from '../src/units.ts';
 import { mapWind } from '../src/weather.ts';
@@ -53,8 +55,70 @@ test('what the plants can do is read before the hours shown, never from them', (
   const until = T('2026-12-14T00:00Z');
   const line = (before: number, after: number): Hourly => new Map(Array.from({ length: 10 * 24 }, (_, i) => [until + (i - 8 * 24) * H, i < 8 * 24 ? before + (i % 24) : after]));
   const m = { series: { lignite: line(9000, 99), coal: line(5000, 99999), gas: line(8000, 1) }, rest: line(5000, 0) } as unknown as Measured;
-  assert.deepEqual(readyOf(m, until), { lignite: 9023, coal: 5023, gas: 8023, gasLeast: 8000, rest: 5012 });
+  assert.deepEqual(readyOf(m, until), { lignite: 9023, coal: 5023, gas: 8023, gasLeast: 8000, ligniteLeast: 9001, coalLeast: 5001, rest: 5012 });
   assert.equal(readyOf(m, until - 6 * DAY), null, 'two days are too few');
+});
+
+test('what was built since 2025 stands in the month, and there is less of it before', () => {
+  const [then, now] = [readBase(T('2025-07-15T00:00Z')).built, readBase(T('2026-12-15T00:00Z')).built];
+  assert.ok(Math.abs(then.solar - 1) < 0.01 && Math.abs(now.solar - 1.22) < 0.01, `${then.solar} ${now.solar}`);
+  assert.ok(now.wind_onshore > 1.1 && now.wind_offshore > 1.27);
+});
+
+test('what was agreed crosses the border, and the plants of all states make the rest, the cheapest first', () => {
+  // The north: a load of 10 and 30 of wind. The south: a load of 40, 20 of plant at 80 and 20 at 120.
+  const [north, south]: Offer[] = [{ base: -10, prices: [0], mw: [30] }, { base: -40, prices: [80, 120], mw: [20, 20] }];
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.01, `${a} is not ${b}`);
+  const abroad = (x: Partial<Neighbour>): Neighbour => ({ agreed: 10, price: 80, cap: 50, rise: 1000, ...x });
+  const take = settle([north, south], [abroad({})]);
+  near(take.sent[0], 20);
+  near(take.sent[1], -30);
+  assert.ok(Math.abs(take.price - 80) <= 0.5, `${take.price}`);
+  // Agreed to sell instead: the dear plant has to run, and what was agreed still crosses.
+  const give = settle([north, south], [abroad({ agreed: -10 })]);
+  near(give.sent[0] + give.sent[1], 10);
+  assert.ok(give.price > 100, `${give.price}`);
+  // A deep market next door holds the price near its own. What crosses the border is not changed by that.
+  const deep = settle([north, south], [abroad({ agreed: -10, rise: 0.1 })]);
+  assert.ok(deep.price < 85, `${deep.price}`);
+  near(deep.sent[0] + deep.sent[1], 10);
+});
+
+test('a nought of the source is a gap, but a cable may stand still', () => {
+  const hours = [0, 1, 2].map((i) => T('2026-12-16T21:00Z') + i * H);
+  const file = (gw: Record<string, number[]>) => ({ unix_seconds: hours, countries: [...Object.values(BORDERS).map((b) => b.country), 'Luxembourg'].map((name) => ({ name, data: gw[name] ?? [-1, -1, 0] })) });
+  const cross = file({ Switzerland: [0, 0.004, 0], Sweden: [0.4, 0, 0], Poland: [-0.7, -0.6, -0.3] });
+  const { by, lacks } = tradeOf(cross, file({ Switzerland: [-1.5, -1.4, -1.3], Austria: [-9, -9, -9] }));
+  assert.deepEqual([...by.Switzerland.values()], [-1500, -1400, -1300], 'what flowed, where nothing is told');
+  assert.deepEqual([...by.Austria.values()], [-1000, -1000, -9000], 'told hours stay as they are');
+  assert.deepEqual([...by.Sweden.values()], [400, 0], 'the cable stood still, then nothing is told yet');
+  assert.deepEqual([...by.Poland.values()], [-700, -600, -300]);
+  assert.deepEqual([lacks(hours[0]), lacks(hours[1])].map(Math.round), [-1500, -1404]);
+  const alone = tradeOf(cross, null).by;
+  assert.equal(alone.Switzerland.size, 0);
+  assert.deepEqual([...alone.Austria.keys()], hours.slice(0, 2), 'the next day is not there before it is told');
+});
+
+test('an hour that was not agreed yet repeats the day before, and Denmark is two zones', () => {
+  const [from, shift] = [T('2026-12-15T00:00Z'), 364 * DAY];
+  // The engine's year by whole hours: enough to see what is laid where.
+  const E = { campaignHoursOf: (at: number[], mw: number[]) => { const out = new Float64Array(8760).fill(NaN); at.forEach((t, i) => (out[hourOf2025(t, 0)] = mw[i])); return out; } };
+  const DK: Hourly = new Map(Array.from({ length: 30 }, (_, i) => [from + i * H, 900 + i]));
+  const laid = agreedTrade(E, { borders: { DK } }, shift, from + DAY, from + 3 * DAY);
+  const at = (zone: string, h: number) => laid.get(zone)![hourOf2025(from, shift) + h];
+  assert.deepEqual([at('DK1', 0) + at('DK2', 0), at('DK1', 29) + at('DK2', 29)].map(Math.round), [900, 929]);
+  assert.deepEqual([at('DK1', 30) + at('DK2', 30), at('DK1', 54) + at('DK2', 54)].map(Math.round), [906, 906], 'the same hour of the last day known');
+  assert.ok(at('DK1', 0) > 3 * at('DK2', 0));
+  assert.equal(laid.has('FR'), false);
+  assert.equal(lastKnown(DK, from + 2 * DAY + 3 * H), 927);
+  assert.equal(lastKnown(DK, from - H), 0);
+});
+
+test('stores fill in the cheap hours of their own day and run in the dear ones', () => {
+  const price = (h: number) => (h % 24 < 12 ? 60 : 160);
+  assert.deepEqual(dayPrices(price, 12), { cheap: 60, dear: 160 });
+  const flat = dayPrices(() => 100, 12);
+  assert.ok(flat.dear > 125, 'a day without a gap pays for nothing');
 });
 
 test('a day runs from midnight to midnight in Germany, and the clocks change its length', () => {

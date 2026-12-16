@@ -10,7 +10,10 @@ New fields may be added without raising it.
 - `series`: `load, wind, solar, lignite, coal, gas, biomass, hydro, net, price`, each with `model`,
   `measured` (null where not known yet) and `score` over the hours both hold. MW; `price` in EUR/MWh;
   `net` is net imports, so exports are negative.
-- `borders`: the same by neighbour, MW into Germany.
+- `borders`: the same by neighbour, MW into Germany. `model` is what was agreed on the exchange the day before, less or
+  more what the model trades back for a full line: it is not worked out by the model, and neither is most of `net`.
+  Until the next day's trade is published, in the evening before it, its hours repeat the day before. Where the source has
+  no trade for a border (Switzerland, for days on end) `measured` is the power that flowed over it, as in `net`.
 - `states`: MW each state sends out (`net`), needs (`load`, without the losses of the grid) and makes of each source
   (`made`), simulated only. `installed` is the MW of each source that stands there, the farms at sea with the state
   they feed. A plant's share of its state's `made` is an estimate, and a page must call it one.
@@ -28,8 +31,9 @@ New fields may be added without raising it.
     `borders` are the sums by place and by neighbour.
   - The grid has 220 and 380 kV only, so a bottleneck in a smaller line is not in it.
 - `sky`: the wind at 100 m, the cloud, the rain and the sunlight the run was made under, as base64 bytes (`SkyFrames` in
-  `src/types.ts`). The wind is the model's input, so it carries the tuned wind factor.
-- `tuning`: the two values set on the day before, and from which hours. Null if there were too few.
+  `src/types.ts`). The wind is the model's input, so it carries the tuned wind factor. The sunlight is the forecast's own.
+- `tuning`: the values set on the days before, and from which hours: the wind and the sun factor on up to a week, the gas
+  price on the last day. Null if there were too few.
 - `gridVersion`: the `version` of the grid file it ran on. A reader loads `grid.json` again when it changes.
 
 **days.json**, new once a day, and while the operators still correct their figures of the last week

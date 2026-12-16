@@ -68,6 +68,8 @@ export interface Dataset {
   installed: Record<string, number>;
   /** MW the biomass plants make on average in this month of the year: their fuel, not their engines, is the limit */
   biomassMW: number;
+  /** what stands of each by now, as a share of the fleet of 2025 that the engine has */
+  built: { solar: number; wind_onshore: number; wind_offshore: number };
   /** for the map; the simulation has its own turbines */
   windPlaces: WindPlace[];
   corrections: Correction[];
@@ -307,8 +309,11 @@ export interface RunFile {
   engine: string;
   /** the newest forecast run used, YYYYMMDDHH UTC */
   forecastRun: string;
-  /** set on the day before the first hour shown, never on the hours shown; null where that day could not be read */
-  tuning: { windFactor: number; gasEurPerMWh: number | null; from: string; to: string } | null;
+  /**
+   * set on the days before the first hour shown, never on the hours shown: wind and sun on up to a week, gas on
+   * the last day; null where they could not be read
+   */
+  tuning: { windFactor: number; sunFactor: number; gasEurPerMWh: number | null; from: string; to: string } | null;
   credits: string[];
   /** the first hour, and one value an hour from it */
   from: string;

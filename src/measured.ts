@@ -36,7 +36,9 @@ const add = (...ms: Hourly[]): Hourly =>
 export interface Measured {
   series: Record<SeriesKey, Hourly>;
   borders: Record<string, Hourly>;
-  /** MW the load took that none of the compared sources, pumped storage or trade brought */
+  /** MW from Luxembourg, which is in Germany's price zone: in the measured trade, but no border of the model's */
+  luxembourg: Hourly;
+  /** MW the load took that none of the compared sources, pumped storage or trade at the model's borders brought */
   rest: Hourly;
   /** day-ahead price by bidding zone */
   prices: Record<string, Hourly>;
@@ -55,19 +57,53 @@ interface Price {
   price: (number | null)[];
 }
 
-/** The neighbours as the two sides name them. Luxembourg is part of Germany's price zone. */
-export const BORDERS: Record<string, { market: string[]; country: string }> = {
+/** The neighbours as the two sides name them, and whether a cable alone leads there, which can stand still. Luxembourg is part of Germany's price zone. */
+export const BORDERS: Record<string, { market: string[]; country: string; cable?: true }> = {
   DK: { market: ['DK1', 'DK2'], country: 'Denmark' },
   PL: { market: ['PL'], country: 'Poland' },
   CZ: { market: ['CZ'], country: 'Czech Republic' },
   AT: { market: ['AT'], country: 'Austria' },
   CH: { market: ['CH'], country: 'Switzerland' },
   FR: { market: ['FR'], country: 'France' },
-  BE: { market: ['BE'], country: 'Belgium' },
+  BE: { market: ['BE'], country: 'Belgium', cable: true },
   NL: { market: ['NL'], country: 'Netherlands' },
-  NO: { market: ['NO2'], country: 'Norway' },
-  SE: { market: ['SE4'], country: 'Sweden' },
+  NO: { market: ['NO2'], country: 'Norway', cable: true },
+  SE: { market: ['SE4'], country: 'Sweden', cable: true },
 };
+const LUXEMBOURG = 'Luxembourg';
+/** GW. Under it for a whole hour, a border of many lines has no figure. */
+const NOTHING = 0.01;
+
+/**
+ * The trade agreed with each country, MW by the hour, without the noughts that the source writes where it has no figure:
+ * for all of the next day until the evening, and at the Swiss border for days on end. What flowed over such a border is
+ * taken then, as far as it is measured. `lacks`: MW that the source's own sum is short of by that.
+ */
+export function tradeOf(cross: Cross | null, flows: Cross | null): { by: Record<string, Hourly>; lacks: (hour: number) => number } {
+  const countries = [...Object.values(BORDERS), { country: LUXEMBOURG, cable: undefined }];
+  const of = (file: Cross | null, country: string) => file?.countries.find((c) => c.name === country)?.data ?? [];
+  const told: Record<string, Hourly> = {};
+  const moves: Record<string, Set<number>> = {};
+  for (const { country } of countries) {
+    const data = of(cross, country);
+    told[country] = hourly(cross?.unix_seconds ?? [], data, 1000);
+    moves[country] = new Set(cross?.unix_seconds.flatMap((t, i) => (Math.abs(data[i] ?? 0) >= NOTHING ? [Math.floor(t / H) * H] : [])));
+  }
+  const wide = countries.filter((c) => !c.cable).map((c) => c.country);
+  const isOut = (hour: number) => wide.filter((c) => moves[c].has(hour)).length * 2 > wide.length;
+  const by: Record<string, Hourly> = {};
+  for (const { country, cable } of countries) {
+    const flow = cable ? new Map<number, number>() : hourly(flows?.unix_seconds ?? [], of(flows, country), 1000);
+    by[country] = new Map(
+      [...told[country]].flatMap(([h, mw]) => {
+        const known = cable ? isOut(h) : moves[country].has(h);
+        const here = known ? mw : flow.get(h);
+        return here === undefined ? [] : [[h, here] as const];
+      })
+    );
+  }
+  return { by, lacks: (h) => countries.reduce((a, { country }) => a + (by[country].has(h) ? by[country].get(h)! - told[country].get(h)! : 0), 0) };
+}
 
 /** Fetch into the cache. A source that fails leaves the last file it gave. `anew`: the prices too, however new they are. */
 async function refresh(from: number, anew: boolean): Promise<void> {
@@ -85,6 +121,7 @@ async function refresh(from: number, anew: boolean): Promise<void> {
   };
   await get('power.json', 'public_power?country=de');
   await get('cross.json', 'cbet?country=de');
+  await get('flows.json', 'cbpf?country=de');
   // Prices come once a day, early in the afternoon: asked for twice a day.
   const half = `${iso(now).slice(0, 10)}-${new Date().getUTCHours() >= 13 ? 'pm' : 'am'}`;
   const stamp = join(DIR, 'prices-asked.json');
@@ -100,7 +137,6 @@ async function refresh(from: number, anew: boolean): Promise<void> {
 export async function measured(from: number, offline = false, anew = false): Promise<Measured> {
   if (!offline) await refresh(from, anew);
   const power = readJson<Power>(join(DIR, 'power.json'));
-  const cross = readJson<Cross>(join(DIR, 'cross.json'));
   if (!power) throw new Error('no measured power in the cache: run once with the network');
   const pt = (name: string): Hourly => {
     const p = power.production_types.find((x) => x.name === name);
@@ -111,19 +147,18 @@ export async function measured(from: number, offline = false, anew = false): Pro
     const p = readJson<Price>(join(DIR, `price-${z}.json`));
     prices[z] = p ? hourly(p.unix_seconds, p.price) : new Map();
   }
-  const borders: Record<string, Hourly> = {};
-  for (const [id, b] of Object.entries(BORDERS)) {
-    const c = cross?.countries.find((x) => x.name === b.country);
-    borders[id] = c ? hourly(cross!.unix_seconds, c.data, 1000) : new Map();
-  }
+  const trade = tradeOf(readJson<Cross>(join(DIR, 'cross.json')), readJson<Cross>(join(DIR, 'flows.json')));
+  const luxembourg = trade.by[LUXEMBOURG];
   const minus = (s: Hourly): Hourly => new Map([...s].map(([h, v]) => [h, -v]));
   const SUPPLY = [
     'Wind onshore', 'Wind offshore', 'Solar', 'Fossil brown coal / lignite', 'Fossil hard coal', 'Fossil gas', 'Biomass', 'Hydro Run-of-River', 'Hydro water reservoir',
     // The pumps' own use is negative, and so are net exports.
     'Hydro pumped storage', 'Hydro pumped storage consumption', 'Cross border electricity trading',
   ];
+  const rest = add(pt('Load'), ...SUPPLY.map((n) => minus(pt(n))));
   return {
-    rest: add(pt('Load'), ...SUPPLY.map((n) => minus(pt(n)))),
+    luxembourg,
+    rest: new Map([...rest].map(([h, mw]) => [h, mw + (luxembourg.get(h) ?? 0) - trade.lacks(h)])),
     series: {
       load: pt('Load'),
       wind: add(pt('Wind onshore'), pt('Wind offshore')),
@@ -133,10 +168,10 @@ export async function measured(from: number, offline = false, anew = false): Pro
       gas: pt('Fossil gas'),
       biomass: pt('Biomass'),
       hydro: add(pt('Hydro Run-of-River'), pt('Hydro water reservoir')),
-      net: pt('Cross border electricity trading'),
+      net: new Map([...pt('Cross border electricity trading')].map(([h, mw]) => [h, mw + trade.lacks(h)])),
       price: prices['DE-LU'],
     },
-    borders,
+    borders: Object.fromEntries(Object.entries(BORDERS).map(([id, b]) => [id, trade.by[b.country]])),
     prices,
   };
 }

@@ -10,7 +10,7 @@
  * seconds; the first on a new dataset founds the country on 1 January and takes about a minute.
  */
 import { join } from 'node:path';
-import { Bench, keepTuning, keptTuning, tune, windConfig, type Conditions } from './bench.ts';
+import { Bench, keepTuning, keptTuning, tuneGas, tuneWeather, windConfig, type Conditions } from './bench.ts';
 import { correct, readBase, readCorrections } from './dataset.ts';
 import { daysFile, keepDay } from './days.ts';
 import { installedByState, landsIn, readDistricts, smallSolar } from './districts.ts';
@@ -36,11 +36,13 @@ const CREDITS = [
 
 /** Days of measured values a run reads. */
 const BACK = 8;
+/** The days before the first one shown that say how the forecast's wind and the sun are read. */
+const WEEK = 7 * DAY;
 const offline = process.argv.includes('--offline');
 const back = Math.max(BACK, Number(process.argv.find((a) => a.startsWith('--back='))?.slice(7)) || 0);
 const t0 = performance.now();
 const suggestUrl = await openAddress(readJson<{ suggestUrl: string | null }>(join(ROOT, 'config', 'publish.json'))?.suggestUrl ?? null);
-// The day before yesterday tunes, yesterday is the first day shown, the end is two days from today.
+// The days before yesterday tune, yesterday is the first day shown, the end is two days from today.
 const now = Date.now() / 1000;
 const today = Math.floor(now / DAY) * DAY;
 const from = today - DAY;
@@ -49,7 +51,7 @@ const base = readBase(from);
 const data = correct(base, readCorrections());
 const { shift, to } = layWindow(tuneFrom, today + 2 * DAY);
 
-const runs = await forecastRuns(windConfig(), tuneFrom, offline);
+const runs = await forecastRuns(windConfig(), from - WEEK, offline);
 if (!runs.length) throw new Error('no forecast run: nothing to simulate under');
 const m = await measured(today - back * DAY, offline, back > BACK);
 const fetched = performance.now();
@@ -57,18 +59,31 @@ const fetched = performance.now();
 const ready = readyOf(m, from);
 const bench = await Bench.open();
 const { notSimulated } = bench.use(data, base, ready);
-bench.setPrices(m, shift, tuneFrom, to);
 const before = keptTuning(data.version, from - DAY);
-const c: Conditions = { runs, shift, windFactor: before?.windFactor ?? 1, gas: before?.gasEurPerMWh ?? null };
+let tuning = keptTuning(data.version, from);
+let c: Conditions = { runs, shift, windFactor: before?.windFactor ?? 1, sunFactor: before?.sunFactor ?? 1, gas: before?.gasEurPerMWh ?? null };
+if (!tuning) {
+  // As many days as there are forecasts for, laid on the engine's year by themselves: the days shown may need another place in it.
+  const first = runs[0].from + H;
+  const since = Math.max(from - WEEK, Math.floor(first / DAY) * DAY);
+  const laid = layWindow(since, from);
+  const week = { ...c, shift: laid.shift };
+  bench.setMarkets(m, week.shift, since, laid.to);
+  bench.set(week);
+  const sky = tuneWeather(bench, bench.stateAt(since, week.shift, data.version), week, m, Math.max(since, first), laid.to);
+  if (sky) c = { ...c, ...sky };
+  bench.setMarkets(m, shift, tuneFrom, to);
+  bench.set(c);
+  const gas = tuneGas(bench, bench.stateAt(tuneFrom, shift, data.version), c, m, Math.max(tuneFrom, first), from);
+  if (sky || gas) {
+    tuning = { windFactor: c.windFactor, sunFactor: c.sunFactor, gasEurPerMWh: gas ?? c.gas, from: Math.max(since, first), to: from };
+    keepTuning(data.version, from, tuning);
+  }
+}
+bench.setMarkets(m, shift, tuneFrom, to);
+if (tuning) c = { ...c, windFactor: tuning.windFactor, sunFactor: tuning.sunFactor, gas: tuning.gasEurPerMWh };
 bench.set(c);
 const state = bench.stateAt(tuneFrom, shift, data.version);
-const covered = Math.max(tuneFrom, runs[0].from + H);
-let tuning = keptTuning(data.version, from);
-if (!tuning) {
-  tuning = tune(bench, state, c, m, covered, from);
-  if (tuning) keepTuning(data.version, from, tuning);
-}
-bench.set({ ...c, windFactor: tuning?.windFactor ?? c.windFactor, gas: tuning?.gasEurPerMWh ?? c.gas });
 const districts = readDistricts(ROOT);
 const sim = bench.run(state, shift, from, to, { lines: data.lines, districts: districts.rows });
 Bench.forgetStates(today - 9 * DAY);
@@ -91,7 +106,7 @@ const run: RunFile = {
   gridVersion: data.version,
   engine: engineVersion(),
   forecastRun: runs.at(-1)!.issue,
-  tuning: tuning && { windFactor: tuning.windFactor, gasEurPerMWh: tuning.gasEurPerMWh, from: iso(tuning.from), to: iso(tuning.to) },
+  tuning: tuning && { windFactor: tuning.windFactor, sunFactor: tuning.sunFactor, gasEurPerMWh: tuning.gasEurPerMWh, from: iso(tuning.from), to: iso(tuning.to) },
   credits: CREDITS,
   from: iso(from),
   hours,
@@ -167,7 +182,7 @@ function gridFile(d: Dataset, generatedAt: string): GridFile {
 
 const s = (a: number, b: number) => `${((b - a) / 1000).toFixed(1)} s`;
 console.log(`${run.from} + ${hours} h, forecast ${run.forecastRun}, measured until ${run.measuredUntil}, dataset ${data.version} with ${data.corrections.length} corrections`);
-console.log(`tuning ${tuning ? `wind x${tuning.windFactor}, gas ${tuning.gasEurPerMWh} EUR/MWh` : 'none'}; fetched in ${s(t0, fetched)}, simulated in ${s(fetched, performance.now())}`);
+console.log(`tuning ${tuning ? `wind x${tuning.windFactor}, sun x${tuning.sunFactor}, gas ${tuning.gasEurPerMWh} EUR/MWh` : 'none'}; fetched in ${s(t0, fetched)}, simulated in ${s(fetched, performance.now())}`);
 console.log(`ready: ${ready ? JSON.stringify(ready) : 'not known, the engine keeps its own'}`);
 const told = days?.days.at(-1);
 console.log(`days: ${told ? `${days!.days.length} up to ${told.date}, ${days!.days.filter((d) => d.gridVersion).length} of them simulated` : 'none is finished yet'}`);
