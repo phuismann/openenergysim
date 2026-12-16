@@ -91,10 +91,8 @@ In the description, say:
   L1007. Some may be right as they are. Compare each with OpenStreetMap.
 - **Two doubtful lines.** L0877 (Mannheim to Sandhausen) and L0013 (Bad Schwartau West to Bad Schwartau) look doubtful
   in the model, and a public source for their circuits and voltage is missing.
-- **Plants of a source that is far off.** The published
-  [days.json](https://github.com/phuismann/openenergysim/releases/download/data/days.json) has the mean error
-  of each finished day in MW, as `series.<source>.score.mae`. `score` is null on days the model did not run. Take a
-  source with a large error over several days and compare its largest plants with the
+- **Plants of a source that is far off.** The [map](https://www.powerstate-game.com/live/germany) sets each source beside
+  what was measured. Take one that the model gets wrong by a lot and compare its largest plants with the
   [Marktstammdatenregister](https://www.marktstammdatenregister.de/MaStR).
 - **New elements.** `npm run import` leaves out a line or a plant that is not in the data yet. There is no file format
   for additions so far, so open an issue with your proposal before you write code (`src/edm.ts`, `src/edm-import.ts`).

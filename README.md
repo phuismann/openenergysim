@@ -47,13 +47,8 @@ A correct value with a public source is the most useful thing you can give. You 
 | `src` | Everything around the simulation: weather, measured values, comparison, export, checks |
 | `contract` | The files that come out of it, for anyone who wants to build on them |
 
-The newest results can be read from anywhere, without a key:
-[run](https://github.com/phuismann/openenergysim/releases/download/data/run.json),
-[finished days](https://github.com/phuismann/openenergysim/releases/download/data/days.json),
-[grid](https://github.com/phuismann/openenergysim/releases/download/data/grid.json),
-[plant units](https://github.com/phuismann/openenergysim/releases/download/data/units.json),
-[municipalities](https://github.com/phuismann/openenergysim/releases/download/data/municipalities.json),
-[Energy Data Model](https://github.com/phuismann/openenergysim/releases/download/data/energydatamodel.json).
+The newest results are going to be here as release files, copied every hour: the run, the finished days, the grid, the
+plant units, the municipalities and the Energy Data Model. They are not up yet.
 [contract/README.md](contract/README.md) describes them. An API to get, correct and add data is planned.
 
 ## The engine is not here yet
