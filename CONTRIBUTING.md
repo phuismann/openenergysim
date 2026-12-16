@@ -8,7 +8,8 @@ The most useful thing you can give is a correct value with a public source. You 
 line, and press "Suggest a correction". Enter the value, the reason and the source. An issue opens here
 with the JSON text below in it. Press "Create" to send it. You need a GitHub account.
 
-**In the Energy Data Model.** For many values at once, or from your own tools. `energydatamodel.json` holds the
+**In the Energy Data Model.** For many values at once, or from your own tools.
+[energydatamodel.json](https://github.com/phuismann/openenergysim/releases/download/results/energydatamodel.json) holds the
 whole grid and all plants in the open [Energy Data Model](https://www.energydatamodel.org/). Change it with the
 model's Python library, or by hand, and send the changed file:
 
