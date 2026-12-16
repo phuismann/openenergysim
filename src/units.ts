@@ -5,23 +5,20 @@
  * SMARD's units are set beside this project's plants by place, source and name, and go out with
  * what the model made in the days before the run file begins, so a page can lay one over the other.
  */
-import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { past } from './days.ts';
 import { CACHE, download, pool, readJson, writeWhole } from './net.ts';
 import { DAY, H, iso } from './time.ts';
-import type { Dataset, Plant, PlantUnit, SeriesKey, UnitsFile } from './types.ts';
+import type { Dataset, Plant, PlantUnit, UnitsFile } from './types.ts';
 
 const SMARD = 'https://www.smard.de/app';
 const DIR = join(CACHE, 'units');
-const HISTORY = join(CACHE, 'history');
 /** New values come once a day: asked for twice. */
 const ASK_EVERY = 12 * H;
 /** Days of real output that go out, back from the newest. */
 const DAYS = 8;
 /** A unit further than this from a plant is not part of it, km. */
 const SITE_KM = 1.5;
-/** Days of the model's own past that are kept. */
-const KEEP_DAYS = 21;
 
 interface Block {
   id: string;
@@ -194,26 +191,6 @@ export function unitsOf(sites: Site[], plants: Plant[], out: Kept['out']): Units
     });
   }
   return found;
-}
-
-// ------------------------------------------------------------------ the model's own past
-
-/** Keep what the model made on the day a run begins with: its last word on that day. */
-export function keepDay(day: number, series: Partial<Record<SeriesKey, (number | null)[]>>): void {
-  writeWhole(join(HISTORY, `${iso(day).slice(0, 10)}.json`), JSON.stringify(Object.fromEntries(Object.entries(series).map(([k, v]) => [k, v!.slice(0, 24)]))));
-  for (const f of readdirSync(HISTORY)) if (Date.parse(f.slice(0, 10)) / 1000 < day - KEEP_DAYS * DAY) rmSync(join(HISTORY, f));
-}
-
-/** What the model made from `from` to `to`, by source. A day it did not run is null. */
-function past(from: number, to: number): UnitsFile['model'] {
-  const days = Math.max(0, Math.round((to - from) / DAY));
-  const series: UnitsFile['model']['series'] = {};
-  for (let d = 0; d < days; d++) {
-    const file = join(HISTORY, `${iso(from + d * DAY).slice(0, 10)}.json`);
-    const kept = existsSync(file) ? readJson<Partial<Record<SeriesKey, (number | null)[]>>>(file) : null;
-    for (const [k, v] of Object.entries(kept ?? {}) as [SeriesKey, (number | null)[]][]) (series[k] ??= new Array(days * 24).fill(null)).splice(d * 24, 24, ...v);
-  }
-  return { from: iso(from), hours: days * 24, series };
 }
 
 /** The file for a page, or null when SMARD never answered. `runFrom`: the first hour of the run file. */

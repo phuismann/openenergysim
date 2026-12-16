@@ -34,6 +34,7 @@ A correct value with a public source is the most useful thing you can give. You 
 
 The newest results can be read from anywhere, without a key:
 [run](https://github.com/phuismann/openenergysim/releases/download/data/run.json),
+[finished days](https://github.com/phuismann/openenergysim/releases/download/data/days.json),
 [grid](https://github.com/phuismann/openenergysim/releases/download/data/grid.json),
 [plant units](https://github.com/phuismann/openenergysim/releases/download/data/units.json),
 [municipalities](https://github.com/phuismann/openenergysim/releases/download/data/municipalities.json),
@@ -72,6 +73,8 @@ with its reason.
 7. Write down what was done for full lines (`src/relief.ts`). Every second hour the engine compares the market's plan
    with the lines. Where one would be over 70 % of its rating, it curtails wind and sun before it or lets a plant make
    less, and another place makes more.
+8. Put each finished day together (`src/days.ts`): what was measured, and what the model had made of it. That is the
+   record of how well it does, day after day.
 
 The weather of past hours is the newest forecast run that covers them, not a measurement.
 
@@ -105,7 +108,7 @@ These need the engine:
 | Command | What it does |
 |---|---|
 | `npm run engine -- --src=<a Powerstate checkout that has src/largescale>` | Bundle the engine into `engine/dist`, which is git-ignored. |
-| `npm run run` | Fetch, simulate, compare, write `out/`. The first run takes about seven minutes, because the price source allows two calls a minute. Later ones take seconds. `-- --offline` uses the cache. |
+| `npm run run` | Fetch, simulate, compare, write `out/`. The first run takes about seven minutes, because the price source allows two calls a minute. Later ones take seconds. `-- --offline` uses the cache, `-- --back=31` fills in the last 31 days of `days.json` with what was measured. |
 | `npm run serve` | Give the page on this computer its files at `http://localhost:4180`. |
 | `npm run check -- <file>` | Run the same days with and without one correction and print both errors. |
 | `npm run lines` | Set the model's line loads beside the regulator's list of overloaded lines. |

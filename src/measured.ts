@@ -69,8 +69,8 @@ export const BORDERS: Record<string, { market: string[]; country: string }> = {
   SE: { market: ['SE4'], country: 'Sweden' },
 };
 
-/** Fetch into the cache. A source that fails leaves the last file it gave. */
-async function refresh(from: number): Promise<void> {
+/** Fetch into the cache. A source that fails leaves the last file it gave. `anew`: the prices too, however new they are. */
+async function refresh(from: number, anew: boolean): Promise<void> {
   const now = Date.now() / 1000;
   const range = `start=${iso(from).slice(0, 10)}&end=${iso(now + 2 * DAY).slice(0, 10)}`;
   const get = async (name: string, path: string): Promise<boolean> => {
@@ -88,7 +88,7 @@ async function refresh(from: number): Promise<void> {
   // Prices come once a day, early in the afternoon: asked for twice a day.
   const half = `${iso(now).slice(0, 10)}-${new Date().getUTCHours() >= 13 ? 'pm' : 'am'}`;
   const stamp = join(DIR, 'prices-asked.json');
-  if (readJson<string>(stamp) === half) return;
+  if (!anew && readJson<string>(stamp) === half) return;
   let all = true;
   for (const [i, z] of ZONES.entries()) {
     if (i) await sleep(PRICE_GAP_MS);
@@ -97,8 +97,8 @@ async function refresh(from: number): Promise<void> {
   if (all) writeWhole(stamp, JSON.stringify(half));
 }
 
-export async function measured(from: number, offline = false): Promise<Measured> {
-  if (!offline) await refresh(from);
+export async function measured(from: number, offline = false, anew = false): Promise<Measured> {
+  if (!offline) await refresh(from, anew);
   const power = readJson<Power>(join(DIR, 'power.json'));
   const cross = readJson<Cross>(join(DIR, 'cross.json'));
   if (!power) throw new Error('no measured power in the cache: run once with the network');

@@ -4,6 +4,7 @@
  *
  *   npm run run               with the network
  *   npm run run -- --offline  on what the cache holds
+ *   npm run run -- --back=31  also fill in the last 31 days of days.json with what was measured (about 20 minutes)
  *
  * Meant to be started every quarter of an hour. It keeps the country's state by day, so a run is
  * seconds; the first on a new dataset founds the country on 1 January and takes about a minute.
@@ -11,6 +12,7 @@
 import { join } from 'node:path';
 import { Bench, keepTuning, keptTuning, tune, windConfig, type Conditions } from './bench.ts';
 import { correct, readBase, readCorrections } from './dataset.ts';
+import { daysFile, keepDay } from './days.ts';
 import { installedByState, landsIn, readDistricts, smallSolar } from './districts.ts';
 import { toEdm } from './edm.ts';
 import { engineVersion, isSimulated, ROOT } from './engine.ts';
@@ -21,7 +23,7 @@ import { placesFiles } from './places.ts';
 import { readyOf } from './ready.ts';
 import { DAY, H, iso, layWindow } from './time.ts';
 import { EDITABLE, SERIES, SOURCES, type Dataset, type GridFile, type Pair, type Plant, type RunFile, type Score, type SeriesKey } from './types.ts';
-import { keepDay, unitsFile } from './units.ts';
+import { unitsFile } from './units.ts';
 import { forecastRuns } from './weather.ts';
 
 const CREDITS = [
@@ -32,7 +34,10 @@ const CREDITS = [
   'Municipalities: © BKG (2025) dl-de/by-2-0; © Statistisches Bundesamt',
 ];
 
+/** Days of measured values a run reads. */
+const BACK = 8;
 const offline = process.argv.includes('--offline');
+const back = Math.max(BACK, Number(process.argv.find((a) => a.startsWith('--back='))?.slice(7)) || 0);
 const t0 = performance.now();
 const suggestUrl = await openAddress(readJson<{ suggestUrl: string | null }>(join(ROOT, 'config', 'publish.json'))?.suggestUrl ?? null);
 // The day before yesterday tunes, yesterday is the first day shown, the end is two days from today.
@@ -46,7 +51,7 @@ const { shift, to } = layWindow(tuneFrom, today + 2 * DAY);
 
 const runs = await forecastRuns(windConfig(), tuneFrom, offline);
 if (!runs.length) throw new Error('no forecast run: nothing to simulate under');
-const m = await measured(today - 8 * DAY, offline);
+const m = await measured(today - back * DAY, offline, back > BACK);
 const fetched = performance.now();
 
 const ready = readyOf(m, from);
@@ -107,7 +112,9 @@ writeNew('grid.json', gridFile(data, at));
 writeNew('energydatamodel.json', toEdm(data));
 const places = placesFiles(ROOT, at);
 if (places) for (const f of places) writeNew(`${f.kind}.json`, f);
-keepDay(from, Object.fromEntries(SERIES.map((k) => [k, run.series[k].model])));
+keepDay(run);
+const days = await daysFile(m, today - back * DAY, from + DAY, ['Measured: Energy-Charts (CC BY 4.0); prices Bundesnetzagentur | SMARD.de', 'CO2 of each source: Umweltbundesamt, Climate Change 16/2026'], offline, back > BACK);
+if (days) writeNew('days.json', days);
 const units = await unitsFile(data, from, offline, ['Units and their output: Bundesnetzagentur | SMARD.de (CC BY 4.0)']);
 if (units) writeNew('units.json', units);
 
@@ -162,5 +169,7 @@ const s = (a: number, b: number) => `${((b - a) / 1000).toFixed(1)} s`;
 console.log(`${run.from} + ${hours} h, forecast ${run.forecastRun}, measured until ${run.measuredUntil}, dataset ${data.version} with ${data.corrections.length} corrections`);
 console.log(`tuning ${tuning ? `wind x${tuning.windFactor}, gas ${tuning.gasEurPerMWh} EUR/MWh` : 'none'}; fetched in ${s(t0, fetched)}, simulated in ${s(fetched, performance.now())}`);
 console.log(`ready: ${ready ? JSON.stringify(ready) : 'not known, the engine keeps its own'}`);
+const told = days?.days.at(-1);
+console.log(`days: ${told ? `${days!.days.length} up to ${told.date}, ${days!.days.filter((d) => d.gridVersion).length} of them simulated` : 'none is finished yet'}`);
 console.log(`units: ${units ? `${Object.keys(units.plants).length} plants, ${Object.values(units.plants).flatMap((p) => p.units).filter((u) => u.out).length} units with their output up to ${iso(Date.parse(units.from) / 1000 + units.hours * H)}` : 'none'}`);
 console.table(Object.fromEntries(SERIES.map((k: SeriesKey) => [k, run.series[k].score])));

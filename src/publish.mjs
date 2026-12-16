@@ -57,6 +57,8 @@ const held = relief.held.map((list) => list.filter((_, i) => i % 3 === 1).reduce
 if (held.length !== run.hours || relief.plans.length !== Math.ceil(run.hours / relief.everyHours)) wrong.push('what is held back has gaps');
 // More than half of the wind and sun of an hour was never held back.
 if (held.some((mw, h) => !(mw <= 1000 + run.series.wind.model[h] + run.series.solar.model[h]))) wrong.push(`${Math.max(...held)} MW are held back`);
+const days = existsSync(join(ROOT, 'out', 'days.json')) ? read('days.json').days : [];
+for (const d of days) if (Object.values(d.series).some((s) => s.model.length !== d.hours || s.measured.length !== d.hours) || d.held.length !== d.hours) wrong.push(`${d.date} is not whole`);
 if (wrong.length) fail(`not uploaded: ${wrong.join('; ')}`);
 
 const local = join(ROOT, 'publish', 'local.json');
@@ -64,7 +66,7 @@ if (!existsSync(local)) fail('publish/local.json is missing');
 const { cli } = JSON.parse(readFileSync(local, 'utf8'));
 
 // The upload takes a folder whole: only what is new goes into it.
-const FILES = ['run.json', 'grid.json', 'units.json', 'energydatamodel.json', 'municipalities.json', 'outlines.json'].filter((f) => existsSync(join(ROOT, 'out', f)));
+const FILES = ['run.json', 'grid.json', 'days.json', 'units.json', 'energydatamodel.json', 'municipalities.json', 'outlines.json'].filter((f) => existsSync(join(ROOT, 'out', f)));
 const RECORD = join(ROOT, 'cache', 'uploaded.json');
 const before = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : {};
 const now = Object.fromEntries(FILES.map((f) => [f, createHash('sha256').update(readFileSync(join(ROOT, 'out', f))).digest('hex')]));

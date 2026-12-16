@@ -1,6 +1,6 @@
 # The published files, contract 1
 
-`src/types.ts` (`RunFile`, `GridFile`, `UnitsFile`) is the exact shape. These three carry `contract: 1`
+`src/types.ts` (`RunFile`, `DaysFile`, `GridFile`, `UnitsFile`) is the exact shape. They carry `contract: 1`
 and `kind`. A change that breaks a reader raises `contract`; a reader refuses a number it does not know.
 New fields may be added without raising it.
 
@@ -27,10 +27,24 @@ New fields may be added without raising it.
     as many MW more in its place: `held` (wind and sun), `plants` or `border` (trade with a neighbour). `moved` and
     `borders` are the sums by place and by neighbour.
   - The grid has 220 and 380 kV only, so a bottleneck in a smaller line is not in it.
-- `sky`: the wind at 100 m and the cloud the run was made under, as base64 bytes (`SkyFrames` in
+- `sky`: the wind at 100 m, the cloud and the rain the run was made under, as base64 bytes (`SkyFrames` in
   `src/types.ts`). The wind is the model's input, so it carries the tuned wind factor.
 - `tuning`: the two values set on the day before, and from which hours. Null if there were too few.
 - `gridVersion`: the `version` of the grid file it ran on. A reader loads `grid.json` again when it changes.
+
+**days.json**, new once a day, and while the operators still correct their figures of the last week
+
+- `days`: the last 31 finished days, the newest last. A day runs from midnight to midnight in Germany: `date`, its first
+  hour `from` (UTC) and its `hours`, 23 or 25 when the clocks change. It comes out between one and two at night, once its
+  last hour is measured.
+- `series`: as in `run.json`, with `model`, `measured` and `score` over the day. The model's hours are its last word on
+  them: run on the day after, tuned on the day before. Where `gridVersion` is null the model did not run on that day, and
+  its values are null. The first day it ran is 14 December 2026.
+- `borders`: MWh into Germany over the day by neighbour, measured and model.
+- `held`: MW the model curtailed, hour by hour, and `heldMost`: the three places with the most of it, in MWh.
+- `co2`: g for each kWh made in Germany, over the day (`measured`, `model`) and `hourly` as measured. Only lignite, hard coal
+  and gas count, at 1,119, 860 and 394 g a kWh (Umweltbundesamt, Climate Change 16/2026, table 4).
+- `frequency`: the lowest and the highest second of the day in Hz, measured in Freiburg, and when. Null where it is not known.
 
 **grid.json**, new when the data changes
 
