@@ -61,6 +61,8 @@ const versions = existsSync(join(ROOT, 'out', 'versions.json')) ? read('versions
 // Only those of this run are named in it. They may overload lines: that can be what they show.
 if (run.versions) {
   if (versions?.from !== run.from || versions.gridVersion !== run.gridVersion) wrong.push('the versions are of another run');
+  // A file from before 17 December 2026 has no `today`, and stays for up to an hour.
+  if (versions?.today && (Buffer.from(versions.today.lines.load, 'base64').length !== versions.today.lines.frames * grid.lines.length || versions.today.relief.held.length !== run.hours)) wrong.push('today beside the versions has gaps');
   for (const v of versions?.versions ?? []) {
     if (Object.values(v.series).some((s) => s.model.length !== run.hours || s.model.some((x) => !Number.isFinite(x)))) wrong.push(`version ${v.id} has gaps`);
     if (Buffer.from(v.lines.load, 'base64').length !== v.lines.frames * (grid.lines.length + v.added.length)) wrong.push(`the line loads of version ${v.id} are not of its grid`);

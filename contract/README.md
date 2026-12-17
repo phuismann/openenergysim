@@ -44,6 +44,8 @@ New fields may be added without raising it.
   same weather and load. Nothing in it is measured.
 - `series` and `borders`: `model` is the version, `today` the country as it is, both simulated in the same minute. Show
   `today` as today's model, never as a measurement.
+- `today`: the `lines` and the `relief` of the country as it is, from that same run, in the shapes below. Take these to
+  show what a version changes: the run file may be newer.
 - `figures`: `[today, version]` over all hours: GWh curtailed (`held`), mean price in EUR/MWh, renewable share of the load
   in percent (`green`), g of CO2 for each kWh made in Germany (imports are not in it), GWh of net imports, and how many
   lines are over their limit at a time (`over`). `heldToday` is MW curtailed today, hour by hour.
