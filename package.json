@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": "github:phuismann/openenergysim",
   "type": "module",
-  "description": "Germany's transmission grid as open, correctable data, simulated against what was measured.",
+  "description": "An open model of Germany's power system: correctable data, a simulation every 15 minutes, curtailment, and other versions of Germany.",
   "engines": {
     "node": ">=22.6"
   },
