@@ -383,5 +383,7 @@ export interface VersionsFile {
   of: string;
   from: string;
   hours: number;
+  /** the country as it is in the same run, to set a version beside: how full its lines are, and what is curtailed where */
+  today: Pick<RunFile, 'lines' | 'relief'>;
   versions: VersionRun[];
 }

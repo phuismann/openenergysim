@@ -115,6 +115,13 @@ export interface Beside {
 
 const round = (v: number, digits = 0) => Math.round(v * 10 ** digits) / 10 ** digits;
 
+/** What is curtailed in a run, without the small print of its plans for the lines. */
+function reliefOf(sim: Simulated, d: Dataset, hours: number): RunFile['relief'] {
+  const relief = sim.relief!.pack(hours, shownLines(d.lines));
+  relief.plans = relief.plans.map((p) => ({ moved: [], borders: {}, swaps: p.swaps.filter((s) => s[4] >= SWAP_MW).slice(0, SWAPS), lines: p.lines.slice(0, FULLEST).map((l) => ({ ...l, by: l.by.slice(0, HELPERS) })) }));
+  return relief;
+}
+
 /** The versions beside the run just made, or the last ones while they are fresh. Null where there are none. */
 export function versionsFile(b: Beside, generatedAt: string, say: (text: string) => void): VersionsFile | null {
   const all = readVersions();
@@ -122,6 +129,8 @@ export function versionsFile(b: Beside, generatedAt: string, say: (text: string)
   const of = createHash('sha256').update(JSON.stringify(all)).digest('hex').slice(0, 10);
   const was = readJson<VersionsFile>(join(ROOT, 'out', 'versions.json'));
   if (was && was.of === of && was.gridVersion === b.data.version && was.from === iso(b.from) && Date.parse(generatedAt) - Date.parse(was.generatedAt) < GOOD_FOR) return was;
+  const hours = Math.round((b.to - b.from) / H);
+  const today = { lines: packLoads(b.today.flows, b.data.lines), relief: reliefOf(b.today, b.data, hours) };
   const versions = all.flatMap((v) => {
     const t0 = performance.now();
     const wrong = problemsOfVersion(v, b.data);
@@ -131,11 +140,11 @@ export function versionsFile(b: Beside, generatedAt: string, say: (text: string)
     b.bench.setMarkets(b.measured, b.conditions.shift, b.begin, b.to);
     b.bench.set(b.conditions);
     const sim = b.bench.run(b.bench.stateAt(b.begin, b.conditions.shift, d.version), b.conditions.shift, b.from, b.to, { lines: d.lines, districts: b.districts });
-    const out = pack(v, d, sim, b);
+    const out = pack(v, d, sim, b, heldOf(today.relief));
     say(`version ${v.id}: ${Object.entries(out.figures).map(([k, [a, z]]) => `${k} ${a} -> ${z}`).join(', ')} in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
     return [out];
   });
-  return { contract: 1, kind: 'versions', generatedAt, gridVersion: b.data.version, of, from: iso(b.from), hours: Math.round((b.to - b.from) / H), versions };
+  return { contract: 1, kind: 'versions', generatedAt, gridVersion: b.data.version, of, from: iso(b.from), hours, today, versions };
 }
 
 /** MW curtailed in all the country, hour by hour. */
@@ -148,14 +157,11 @@ function overOf(flows: Float64Array[], lines: Line[]): number {
   return round(n / flows.length);
 }
 
-function pack(v: Version, d: Dataset, sim: Simulated, b: Beside): VersionRun {
+function pack(v: Version, d: Dataset, sim: Simulated, b: Beside, heldToday: number[]): VersionRun {
   const hours = Math.round((b.to - b.from) / H);
   const line = (s: Hourly, digits = 0): number[] => Array.from({ length: hours }, (_, i) => round(s.get(b.from + i * H) ?? 0, digits));
   const pair = (a: Hourly, z: Hourly, digits = 0) => ({ model: line(a, digits), today: line(z, digits) });
-  const shown = shownLines(d.lines);
-  const relief = sim.relief!.pack(hours, shown);
-  relief.plans = relief.plans.map((p) => ({ moved: [], borders: {}, swaps: p.swaps.filter((s) => s[4] >= SWAP_MW).slice(0, SWAPS), lines: p.lines.slice(0, FULLEST).map((l) => ({ ...l, by: l.by.slice(0, HELPERS) })) }));
-  const heldToday = heldOf(b.today.relief!.pack(hours, shownLines(b.data.lines)));
+  const relief = reliefOf(sim, d, hours);
   const ends = lineEnds(d);
   const grown = (k: (typeof SKY)[number]) => d.built[k] / b.data.built[k];
   const installed = installedByState(ROOT, d, { solar: grown('solar'), onshore: grown('wind_onshore'), offshore: grown('wind_offshore'), ...d.scale });
