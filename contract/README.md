@@ -1,7 +1,7 @@
 # The published files, contract 1
 
-`src/types.ts` (`RunFile`, `DaysFile`, `GridFile`, `UnitsFile`) is the exact shape. They carry `contract: 1`
-and `kind`. A change that breaks a reader raises `contract`; a reader refuses a number it does not know.
+`src/types.ts` (`RunFile`, `VersionsFile`, `DaysFile`, `GridFile`, `UnitsFile`, `MunicipalitiesFile`, `OutlinesFile`) is the
+exact shape. All but `energydatamodel.json` carry `contract: 1` and `kind`. A change that breaks a reader raises `contract`; a reader refuses a number it does not know.
 New fields may be added without raising it.
 
 **run.json**, new with every run

@@ -111,6 +111,10 @@ does not allow it, and no internal documents of a network operator.
 the source that is least often on target. Start with the largest plants of that source. Not every
 error is in the data: the rules of the model cause some of it.
 
+Check the lines too. The model curtails wind and solar power where a line would be too full, so a line listed with too few
+circuits or at the wrong voltage makes it curtail for no reason. The [curtailment view](https://www.powerstate-game.com/live/germany?view=held)
+numbers the lines that are the reason at each hour. Click one and compare its circuits and its voltage with the sources above.
+
 ## What happens to a suggestion
 
 1. `npm run validate` checks that the target exists, that the value is in its range, and that a
@@ -125,7 +129,7 @@ error is in the data: the rules of the model cause some of it.
 Read [README.md](README.md) first. If you work with an AI agent, give it [AGENTS.md](AGENTS.md). The code
 is under the MIT licence, and so is what you add to it. Before a pull request: `npm run typecheck`, `npm test` and
 `npm run validate`. The engine is not public yet, so you can run these three but not the
-simulation. A change to the two published files must keep to [contract/README.md](contract/README.md).
+simulation. A change to the published files must keep to [contract/README.md](contract/README.md).
 
 ## Licences
 

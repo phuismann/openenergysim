@@ -16,6 +16,8 @@ Each part keeps the terms of its source. If you use it, give the credit in the s
 ODbL 1.0 asks that a database made from `grid` is shared under the same licence. That counts for the published
 `grid.json` and `energydatamodel.json` too.
 
+The pictures in `docs` are made from these data, with the credits in the picture.
+
 The published results also hold measured values of Energy-Charts (CC BY 4.0) and of the Bundesnetzagentur,
 SMARD.de (CC BY 4.0).
 

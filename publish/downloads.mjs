@@ -1,6 +1,7 @@
 /**
- * Copy the newest results to this project's release "results", where anyone can download them. GitHub starts it every
- * hour (.github/workflows/downloads.yml). It reads what the map reads, so the files are at most about an hour older.
+ * Copy the newest results to this project's release "results", where anyone can download them. GitHub is asked
+ * to start it every hour (.github/workflows/downloads.yml) but leaves many out, so the files can be some hours older than
+ * the map, which reads the same.
  *
  * All files or none, but the versions may be missing: a grid file that does not belong to the run is not copied. While the source does not answer, the
  * last copy stays; only a copy older than a day makes the job fail, so that one bad hour sends no mail to anybody.
@@ -15,7 +16,7 @@ const TAG = 'results';
 const FILES = ['run', 'grid', 'days', 'units', 'municipalities', 'outlines', 'energydatamodel'];
 const MAYBE = ['versions'];
 const OLD_AFTER = 24 * 3600_000;
-const ABOUT = `The newest results of the simulation, copied every hour. \`contract/README.md\` describes each file.
+const ABOUT = `The newest results of the simulation, copied a few times a day. \`contract/README.md\` describes each file.
 
 Simulated values are not measurements: a file says which is which, and names its sources under \`credits\`.
 The terms are in \`data/LICENSE.md\`. The grid and the Energy Data Model file are under ODbL 1.0, because they come from
@@ -66,6 +67,7 @@ if (typeof files === 'string') {
 }
 
 release ??= await github('POST', '/releases', { tag_name: TAG, name: 'Newest results', body: ABOUT });
+if (release.body?.replaceAll('\r\n', '\n') !== ABOUT) await github('PATCH', `/releases/${release.id}`, { body: ABOUT });
 const upload = release.upload_url.replace(/\{.*$/, '');
 const sent = [];
 for (const [f, { bytes }] of files) {

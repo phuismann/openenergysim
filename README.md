@@ -11,7 +11,8 @@
 
 A model of Germany's power system that we build together. Its data is open and anyone can correct it: every 220 and
 380 kV line, the power plants, the wind turbines, and what each municipality has of its own. A simulation runs on it
-every 15 minutes, from yesterday to tomorrow, and is set beside what was really measured.
+every 15 minutes, from yesterday to tomorrow, and is set beside what was really measured. It also works out how full each
+line is, and [where wind and solar power is curtailed](#curtailment) because a line is full.
 
 Because it is a model and not only data, it can also show [a Germany that does not exist](#show-another-germany): with
 the planned north-south lines, with the wind and solar power of 2030, or without coal.
@@ -24,6 +25,27 @@ the planned north-south lines, with the wind and solar power of 2030, or without
 
 - Rapid development of an open German energy system model, for experimentation, discussion and a little bit of fun.
 - The simulation engine is to be made public later as well.
+
+## Curtailment
+
+On a windy night the turbines in the north can make more power than the lines to the south can carry. Some of them then
+have to make less, and plants in other places make more. The model works this out for every hour from yesterday to tomorrow
+and for each district. The map has [a view for it](https://www.powerstate-game.com/live/germany?view=held): where power is
+curtailed, which lines are the reason, and who steps in.
+
+[![Map of Germany with the curtailed wind and solar power as a heat map, strongest on the North Sea coast, beside lists of the districts, the full lines and the plants that step in](docs/curtailment.jpg)](https://www.powerstate-game.com/live/germany?view=held)
+
+*Simulated, 16 December 2026 at 3:00: 7.58 GW curtailed, 22% of what wind and sun could make. Pink to white is curtailed,
+teal makes more instead, and the numbers mark lines that would be too full.*
+
+The figures are in the [newest results](#what-is-here): `relief` in `run.json` has every hour and district, `held` in
+`days.json` has the finished days. All of it comes from the model, and [not all curtailment](#what-it-is-not) is in it. If a
+line has a wrong value, the model can curtail for no reason, so [checking those lines](AGENTS.md#good-first-tasks) helps a lot.
+
+The map also shows [the grid alone](https://www.powerstate-game.com/live/germany?view=lines), the
+[wind](https://www.powerstate-game.com/live/germany?view=wind) and the
+[sunlight](https://www.powerstate-game.com/live/germany?view=sun), the trade at each border, and a summary of every finished
+day with how near the model was.
 
 ## Correct something
 
@@ -43,6 +65,13 @@ A correct value with a public source is the most useful thing you can give. You 
 What if the new lines were there? What if there was no coal? A version of Germany is one small file in
 [data/versions](data/versions): what is different, in megawatts or in lines, and a sentence about it. Once it is merged,
 the model runs it every hour beside the country as it is, and the map shows both.
+
+[![The same map with the wind and solar power of 2030 on today's grid: far more is curtailed, in all of northern Germany](docs/version-2030.jpg)](https://www.powerstate-game.com/live/germany?version=targets-2030&view=held)
+
+*The same hour with the wind and solar power that German law sets as the target for 2030, on today's grid and with today's
+load: 21.67 GW curtailed instead of 7.58. Simulated.*
+
+A version looks like this:
 
 ```json
 {
@@ -71,12 +100,14 @@ what you want to see. [CONTRIBUTING.md](CONTRIBUTING.md#propose-a-version-of-ger
 | `src` | Everything around the simulation: weather, measured values, comparison, export, checks |
 | `contract` | The files that come out of it, for anyone who wants to build on them |
 
-The [newest results](https://github.com/phuismann/openenergysim/releases/tag/results) are release files, copied every
-hour: the [run](https://github.com/phuismann/openenergysim/releases/download/results/run.json),
+The [newest results](https://github.com/phuismann/openenergysim/releases/tag/results) are release files, copied a few
+times a day: the [run](https://github.com/phuismann/openenergysim/releases/download/results/run.json),
 the [finished days](https://github.com/phuismann/openenergysim/releases/download/results/days.json),
+the [other versions of Germany](https://github.com/phuismann/openenergysim/releases/download/results/versions.json),
 the [grid](https://github.com/phuismann/openenergysim/releases/download/results/grid.json),
 the [plant units](https://github.com/phuismann/openenergysim/releases/download/results/units.json),
-the [municipalities](https://github.com/phuismann/openenergysim/releases/download/results/municipalities.json)
+the [municipalities](https://github.com/phuismann/openenergysim/releases/download/results/municipalities.json),
+their [outlines](https://github.com/phuismann/openenergysim/releases/download/results/outlines.json)
 and the [Energy Data Model](https://github.com/phuismann/openenergysim/releases/download/results/energydatamodel.json).
 [contract/README.md](contract/README.md) describes them. An API to get, correct and add data is planned.
 
@@ -137,7 +168,9 @@ The weather of past hours is the newest forecast run that covers them, not a mea
 - **Not a plan for a version of Germany.** A version changes one thing for three days of today's weather. It has no costs
   of building it, no new load, and no answer from the rest of Europe but the price at the border.
 - **Not all curtailment.** The grid has 220 and 380 kV only. What is held back for a smaller line is not in it, and one
-  wrong line can hold back wind for no reason. The regulator's quarterly reports have the real sums.
+  wrong line can hold back wind for no reason. The regulator's
+  [quarterly reports](https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/Versorgungssicherheit/Netzengpassmanagement/start.html)
+  have the real sums.
 - **Not a measurement of single municipalities.** What one needs is shared from its state's load by people, so a
   town with heavy industry comes out too low.
 - Plants at sea, oil plants and "other" are on the map, but a change to them does not change the simulation.
