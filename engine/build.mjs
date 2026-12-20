@@ -35,6 +35,7 @@ await build({
       export { MODELS_2025 } from './src/largescale/models2025.gen.ts';
       export { GRID_DATA } from './src/largescale/grid.gen.ts';
       export { NationalGrid } from './src/largescale/grid.ts';
+      export { vreOf } from './src/largescale/reduced.ts';
       export { projectLcc, unprojectLcc } from './src/largescale/geo.ts';
     `,
     resolveDir: src,

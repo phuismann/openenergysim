@@ -165,7 +165,7 @@ export class Bench {
   run(state: string, shift: number, from: number, to: number, watch?: { lines: Line[]; districts: District[] }): Simulated {
     const co = this.open(state);
     const real = 1 / this.E.NATIONAL_SCALE;
-    const relief = watch ? new ReliefWatch(co, real, watch.lines, watch.districts) : null;
+    const relief = watch ? new ReliefWatch(co, real, watch.lines, watch.districts, this.E.vreOf) : null;
     const acc = new Map<number, { n: number; v: Record<string, number> }>();
     const end = this.minute(to, shift);
     const flows: { n: number; mw: Float64Array }[] = [];

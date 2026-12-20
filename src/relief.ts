@@ -30,7 +30,11 @@ interface Plan {
 
 const COUNTRY = new Map(Object.entries(BORDERS).flatMap(([id, b]) => b.market.map((m) => [m, id] as const)));
 
+type Potential = (units: Engine, state: Engine, weather: Engine, clock: number) =>
+  { onshore: number; offshore: number; pv: number; rooftop: number };
+
 export class ReliefWatch {
+  private readonly vreOf: Potential;
   private readonly co: Engine;
   private readonly real: number;
   private readonly places = new Map<string, number>();
@@ -42,7 +46,9 @@ export class ReliefWatch {
 
   private readonly lines: Line[];
 
-  constructor(co: Engine, real: number, lines: Line[], districts: District[]) {
+  constructor(co: Engine, real: number, lines: Line[], districts: District[], vreOf: Potential) {
+    if (!vreOf) throw new Error('Rebuild the simulation engine with npm run engine to read renewable potential.');
+    this.vreOf = vreOf;
     this.co = co;
     this.real = real;
     this.lines = lines;
@@ -96,17 +102,27 @@ export class ReliefWatch {
     const { plan } = this;
     const lever = new Map(plan ? plan.keys.flatMap((k, i) => (k.startsWith('wind:') ? [[k.slice(5), Math.max(0, -plan.mw[i])] as const] : [])) : []);
     for (const r of this.co.regions) {
-      const held = (r.last?.curtailed ?? 0) * this.real;
-      if (held < 0.5) continue;
+      if (!r.last) continue;
       const { ids, wind, pv } = this.co.zones.vreShares(r.def.id) as { ids: string[]; wind: Float64Array; pv: Float64Array };
-      const made = [(r.last.byFuel.wind ?? 0) * this.real, (r.last.byFuel.solar ?? 0) * this.real];
-      const all = made[0] + made[1];
-      const could = ids.map((_, i) => (all > 1 ? (made[0] * wind[i] + made[1] * pv[i]) / all : (wind[i] + pv[i]) / 2) * (all + held));
-      share(held, ids.map((d) => lever.get(d) ?? 0), could).forEach((mw, i) => {
-        if (mw <= 0) return;
-        const at = this.placeOf(ids[i]);
-        e.mw.set(at, (e.mw.get(at) ?? 0) + mw);
-        e.could.set(at, (e.could.get(at) ?? 0) + Math.max(mw, could[i]));
+      // Read the same weather and units as this quarter's dispatch, before curtailment.
+      // The mix of the power left afterwards is unknown when a state holds everything back.
+      const m = r.engine;
+      const v = this.vreOf(m.units, m, m.weather, m.clock);
+      const scale = r.k * this.real;
+      const windy = (v.onshore + v.offshore) * scale;
+      const sunny = (v.pv + v.rooftop) * scale;
+      const could = ids.map((_, i) => windy * wind[i] + sunny * pv[i]);
+      const held = r.last.curtailed * this.real;
+      // Subtracting two equal supplies in the engine can leave a few floating-point ulps.
+      const cuts = held > 16 * Number.EPSILON * (windy + sunny)
+        ? share(held, ids.map((d) => lever.get(d) ?? 0), could)
+        : null;
+      ids.forEach((code, i) => {
+        if (!could[i]) return;
+        const at = this.placeOf(code);
+        // Count all four quarters in the denominator, even the ones without cuts.
+        e.could.set(at, (e.could.get(at) ?? 0) + could[i]);
+        if (cuts && cuts[i] > 0) e.mw.set(at, (e.mw.get(at) ?? 0) + cuts[i]);
       });
     }
     if (h % PLANS_EVERY === 0) this.plans[h / PLANS_EVERY] = plan;
@@ -118,8 +134,8 @@ export class ReliefWatch {
       const e = this.hours[h];
       if (!e) return [];
       return [...e.mw]
-        .map(([at, mw]) => [at, Math.round(mw / e.n), Math.round((100 * mw) / e.could.get(at)!)])
-        .filter(([, mw]) => mw >= 1)
+        // A whole-MW rounding here can exceed a small district's capacity or lose its cut entirely.
+        .map(([at, mw]) => [at, mw / e.n, 100 * (mw / e.could.get(at)!)])
         .sort((a, b) => b[1] - a[1])
         .flat();
     });
@@ -181,15 +197,34 @@ export class ReliefWatch {
 }
 
 /**
- * What a state held back, by district: first what the lines asked of each, then the rest by what each
- * could still make. Less than the lines asked for (the wind dropped since the plan): all of them less.
+ * Allocate the state's actual cut against this quarter's potential. The two-hour plan
+ * can be stale. First keep its proportions where feasible, then use unfilled requests,
+ * then the remaining headroom in the same state. Nothing can be taken from an idle site.
  */
 export function share(held: number, asked: number[], could: number[]): number[] {
-  const sum = asked.reduce((a, v) => a + v, 0);
-  if (sum >= held) return asked.map((v) => (v * held) / (sum || 1));
-  const room = could.map((v, i) => Math.max(0, v - asked[i]));
-  const all = room.reduce((a, v) => a + v, 0);
-  return asked.map((v, i) => v + (held - sum) * (all > 0 ? room[i] / all : 1 / asked.length));
+  const valid = (mw: number) => Number.isFinite(mw) && mw >= 0;
+  if (asked.length !== could.length || !valid(held) || !asked.every(valid) || !could.every(valid)) {
+    throw new RangeError('Invalid district curtailment inputs');
+  }
+  const sum = (values: number[]) => values.reduce((a, v) => a + v, 0);
+  const available = sum(could);
+  if (held > available * (1 + 16 * Number.EPSILON)) throw new RangeError(`Cannot curtail ${held} MW from ${available} MW of renewable potential`);
+  if (held >= available) return could.slice();
+
+  const requested = sum(asked);
+  const scale = requested > held ? held / requested : 1;
+  const cuts = asked.map((v, i) => Math.min(v * scale, could[i]));
+  for (const target of [asked, could]) {
+    const left = held - sum(cuts);
+    // Do not turn a rounding residual into a new request to every other district.
+    if (left <= 16 * Number.EPSILON * available) break;
+    const room = could.map((v, i) => Math.max(0, Math.min(v, target[i]) - cuts[i]));
+    const all = sum(room);
+    if (!all) continue;
+    const part = Math.min(1, left / all);
+    for (let i = 0; i < cuts.length; i++) cuts[i] = Math.min(could[i], cuts[i] + part * room[i]);
+  }
+  return cuts;
 }
 
 /**

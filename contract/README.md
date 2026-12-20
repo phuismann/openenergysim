@@ -24,7 +24,9 @@ New fields may be added without raising it.
 - `relief`: what the model does so that no line is too full (`Relief` in `src/types.ts`). Simulated only.
   - `places`: the districts and states that the lists below count in, as `[NUTS 3 code or state, name, lon, lat]`.
   - `held`: curtailment. For each hour three numbers a place, the largest first: its place in `places`, MW of wind and
-    sun held back there, and percent of what they could make. Added up it is all that the model curtails.
+    sun held back there, and percent of what they could make. The model limits each quarter-hour cut to the district's
+    available output and shares any remainder within its state. MW are hourly averages and sum to the model's total cut.
+    Percentages use the full hour's potential, including quarters without cuts. Both values can be fractional.
   - `plans`: one every `everyHours`, the first for the run's first hour. `lines` are those that would be over `secure`
     without the plan, how full they would be, and who takes most off them. `swaps` says who makes less and who makes
     as many MW more in its place: `held` (wind and sun), `plants` or `border` (trade with a neighbour). `moved` and

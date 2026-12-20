@@ -185,7 +185,7 @@ export interface LineLoads {
 export interface Relief {
   /** [NUTS 3 code or state, name, lon, lat]: the lists below count in this one */
   places: [string, string, number, number][];
-  /** for each hour, three numbers a place, the largest first: place, MW of wind and sun held back there, percent of what they could make */
+  /** for each hour, three numbers a place, the largest first: place, mean MW of wind and sun held back there (including fractions), percent of full-hour potential */
   held: number[][];
   /** hours from one plan to the next, the first for the run's first hour */
   everyHours: number;

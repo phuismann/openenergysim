@@ -13,10 +13,10 @@ import { BORDERS, hourly, score, tradeOf, type Hourly, type Measured } from '../
 import { placesFiles, readOutlines } from '../src/places.ts';
 import { dayPrices } from '../src/plants.ts';
 import { readyOf } from '../src/ready.ts';
-import { pair, share } from '../src/relief.ts';
+import { pair, ReliefWatch, share } from '../src/relief.ts';
 import { DAY, H, hourOf2025, layWindow } from '../src/time.ts';
 import { agreedTrade, lastKnown, settle, settleVersion, type Neighbour, type Offer } from '../src/trade.ts';
-import { SERIES, type Correction, type Plant, type SeriesKey } from '../src/types.ts';
+import { SERIES, type Correction, type District, type Plant, type SeriesKey } from '../src/types.ts';
 import { plantOf } from '../src/units.ts';
 import { problemsOfVersion, readVersions, versionOf } from '../src/versions.ts';
 import { mapWind } from '../src/weather.ts';
@@ -204,7 +204,97 @@ test('what a state holds back is shared out whole: first as the lines ask, the r
   close(share(100, [60, 0, 40], [200, 50, 80]), [60, 0, 40]);
   close(share(50, [60, 0, 40], [200, 50, 80]), [30, 0, 20]);
   close(share(130, [60, 0, 0], [100, 60, 0]), [88, 42, 0]);
-  close(share(10, [0, 0], [0, 0]), [5, 5]);
+  close(share(0, [0, 0], [0, 0]), [0, 0]);
+  assert.throws(() => share(10, [0, 0], [0, 0]), /Cannot curtail/);
+});
+
+test('a stale plan never assigns more wind or sun than is available now', () => {
+  // The cut shrank. The first district ran out, the second has an unfilled request.
+  assert.deepEqual(share(50, [90, 60, 0], [10, 90, 100]), [10, 40, 0]);
+  // The cut grew. Use remaining headroom without assigning power to a dark district.
+  assert.deepEqual(share(90, [50, 0, 0, 0], [10, 60, 40, 0]), [10, 48, 32, 0]);
+  assert.deepEqual(share(20, [80, 20], [30, 70]), [16, 4]);
+  assert.deepEqual(share(12, [12, 0], [0, 12]), [0, 12]);
+  // The cut comes from subtracting two much larger supply readings.
+  assert.equal(share(3.729281673039253, [3.7292816730390324, 0], [2400, 400])[1], 0);
+  assert.throws(() => share(12, [12, 0], [2, 9]), /Cannot curtail/);
+  assert.throws(() => share(1e-12, [0], [0]), /Cannot curtail/);
+  assert.throws(() => share(1, [1], [NaN]), /Invalid/);
+  for (const a of [0, 1, 13, 30]) for (const b of [0, 5, 15, 50]) {
+    for (const held of [0, 0.1, 8, 22, 30]) {
+      const capacity = [0, 10, 20];
+      const cuts = share(held, [20, a, b], capacity);
+      assert.ok(cuts.every((v, i) => v >= 0 && v <= capacity[i]));
+      assert.ok(Math.abs(cuts.reduce((x, v) => x + v, 0) - held) < 1e-9);
+    }
+  }
+});
+
+test('district shares use pre-dispatch potential over the full hour, including uncurtailed quarters', () => {
+  const co = {
+    redispatcher: { plan() {}, column() {} },
+    zones: { vreShares: () => ({ ids: ['W', 'S'], wind: [1, 0], pv: [0, 1] }) },
+    regions: [{ def: { id: 'state' }, k: 1, engine: {}, last: { curtailed: 10 } }],
+  };
+  const districts: District[] = [['W', 'Wind', 0, 0, ['W']], ['S', 'Sun', 0, 0, ['S']]];
+  const watch = new ReliefWatch(co, 1, [], districts, () => ({ onshore: 10, offshore: 0, pv: 0, rooftop: 0 }));
+  watch.step(0); // Nothing was generated. There was still wind, and no sun.
+  co.regions[0].last.curtailed = 0;
+  for (let quarter = 1; quarter < 4; quarter++) watch.step(0);
+  const out = watch.pack(1, []);
+  assert.equal(out.places[out.held[0][0]][0], 'W');
+  assert.deepEqual(out.held[0].slice(1), [2.5, 25]);
+  co.regions[0].last.curtailed = 0.25;
+  watch.step(1);
+  assert.deepEqual(watch.pack(2, []).held[1].slice(1), [0.25, 2.5]);
+});
+
+test('a two-hour request follows the changing wind every quarter, including a complete drop', () => {
+  const co = {
+    redispatcher: {
+      plan(_levers: unknown[], _flows: Float64Array, _limit: (id: number) => number) {
+        return { delta: Float64Array.of(-12, 0) };
+      },
+      column() {},
+      lines: [],
+    },
+    zones: { vreShares: () => ({ ids: ['W', 'S'], wind: [1, 0], pv: [0, 1] }) },
+    regions: [{ def: { id: 'state' }, k: 1, engine: {}, last: { curtailed: 12 } }],
+  };
+  const districts: District[] = [['W', 'Wind', 0, 0, ['W']], ['S', 'Sun', 0, 0, ['S']]];
+  let wind = 12;
+  const watch = new ReliefWatch(co, 1, [], districts, () => ({ onshore: wind, offshore: 0, pv: 12, rooftop: 0 }));
+  co.redispatcher.plan([{ key: 'wind:W' }, { key: 'wind:S' }], new Float64Array(), () => 1);
+  for (const next of [12, 8, 4, 0]) {
+    wind = next;
+    watch.step(0);
+  }
+  // 6 MW on average in each. All the wind and half the available solar.
+  const out = watch.pack(1, []);
+  assert.deepEqual(out.held[0], [0, 6, 100, 1, 6, 50]);
+});
+
+test('two legacy codes for Wartburgkreis contribute to one potential, even if only one cuts', () => {
+  const co = {
+    redispatcher: {
+      plan(_levers: unknown[], _flows: Float64Array, _limit: (id: number) => number) {
+        return { delta: Float64Array.of(-9, 0) };
+      },
+      column() {},
+      lines: [],
+    },
+    zones: { vreShares: () => ({ ids: ['DEG0P', 'DEG0N'], wind: [0.8, 0.2], pv: [0, 1] }) },
+    regions: [{ def: { id: 'DE-TH' }, k: 1, engine: {}, last: { curtailed: 9 } }],
+  };
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const districts = readDistricts(root).rows;
+  const watch = new ReliefWatch(co, 1, [], districts, () => ({ onshore: 20, offshore: 0, pv: 20, rooftop: 0 }));
+  co.redispatcher.plan([{ key: 'wind:DEG0P' }, { key: 'wind:DEG0N' }], new Float64Array(), () => 1);
+  watch.step(0);
+  const out = watch.pack(1, []);
+  assert.equal(out.places.length, 1);
+  assert.equal(out.places[0][0], 'DEG0R');
+  assert.deepEqual(out.held, [[0, 9, 22.5]]);
 });
 
 test('who steps in for whom follows from the sums and the pairs that were tried', () => {
