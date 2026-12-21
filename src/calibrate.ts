@@ -2,8 +2,9 @@
  * Choose the forecast stations and fit their wind to the engine's: one station near each
  * half-degree cell, and for those with a climate record within 3 km a quantile map from the 10 m
  * wind measured in October to December 2025 to ERA5's 100 m wind at the same place and hour.
- * What the maps miss of the day, when the air mixes, and of the night is read from all of 2025, by how
- * open the place is. A station without a record is as open as the forecasts of now make it beside the others.
+ * How much the hour itself, the day around it and the stations around the place each say of the wind at 100 m is
+ * fitted on all of 2025, by the month, the hour and how open the place is. A station without a record is as open as
+ * the forecasts of now make it beside the others.
  * Writes config/wind.json, which is kept in git.
  *
  *   npm run calibrate
@@ -13,7 +14,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { engineFile, loadEngine, ROOT } from './engine.ts';
 import { download, pool, writeWhole } from './net.ts';
 import { YEAR_START } from './time.ts';
-import { forecastRuns, mapWind, type DailyWind, type PlacedStation, type WindConfig, type WindMap } from './weather.ts';
+import { DAY_AROUND, forecastRuns, mapWind, meanOf, nearest, type DailyWind, type PlacedStation, type Three, type WindConfig, type WindMap } from './weather.ts';
 
 const CDC = 'https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/hourly/wind/historical';
 const CATALOG = 'https://www.dwd.de/DE/leistungen/met_verfahren_mosmix/mosmix_stationskatalog.cfg?view=nasPublication&nn=16102';
@@ -57,9 +58,10 @@ function quantiles(xs: number[]): number[] {
 }
 const obs: number[] = [];
 const real: number[] = [];
-/** month, hour, the mapped wind, ERA5's, and the place's mean at 10 m: every second hour of 2025 at every station with a record */
-const year: [month: number, hour: number, mapped: number, wind: number, mean: number][] = [];
-let fitted = 0;
+/** ERA5's wind stands at every second hour of the year. */
+const STEPS = 365 * 12;
+/** At each station with a record, at every one of them: the mapped wind and ERA5's at 100 m, NaN where nothing was measured. */
+const year: { at: PlacedStation; mapped: Float64Array; wind: Float64Array }[] = [];
 await pool(
   stations.map((s) => async () => {
     const c = climate.map((x) => ({ x, d: km(s, x) })).sort((a, b) => a.d - b.d)[0];
@@ -72,7 +74,7 @@ await pool(
     const sky = { u: 0, v: 0, wind: 0, temp: 0, cloud: 0, ghi: 0, rain: 0 };
     const spot = era.spot(s.lon, s.lat);
     const map: WindMap = { obs: [], era: [] };
-    const seen: [number, number, number, number][] = [];
+    const seen: [step: number, measured: number, wind: number][] = [];
     for (const line of strFromU8(z[name]).split('\n').slice(1)) {
       const p = line.split(';');
       const d = p[1]?.trim() ?? '';
@@ -81,7 +83,7 @@ await pool(
       const h = (Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), +d.slice(8, 10)) / 1000 - YEAR_START) / 3600;
       if (h % 2) continue; // ERA5's wind stands at every second hour
       era.sample(spot, h * 60 + E.UTC_LAG_MIN, sky);
-      seen.push([+d.slice(4, 6) - 1, +d.slice(8, 10), f, sky.wind]);
+      seen.push([h / 2, f, sky.wind]);
       if (d < '2025100100') continue;
       map.obs.push(f);
       map.era.push(sky.wind);
@@ -90,39 +92,53 @@ await pool(
     obs.push(...map.obs);
     real.push(...map.era);
     const wind = (s.wind = { obs: quantiles(map.obs), era: quantiles(map.era) });
-    s.mean = seen.reduce((a, x) => a + x[2], 0) / seen.length;
-    for (const [month, hour, f, w] of seen) year.push([month, hour, mapWind(wind, f), w, s.mean]);
-    fitted++;
+    s.mean = seen.reduce((a, x) => a + x[1], 0) / seen.length;
+    const mapped = new Float64Array(STEPS).fill(NaN);
+    const above = mapped.slice();
+    for (const [i, f, w] of seen) [mapped[i], above[i]] = [mapWind(wind, f), w];
+    year.push({ at: s, mapped, wind: above });
   }),
   6
 );
-if (fitted < 10) throw new Error(`only ${fitted} stations could be fitted`);
+if (year.length < 10) throw new Error(`only ${year.length} stations could be fitted`);
+year.sort((a, b) => (a.at.id < b.at.id ? -1 : 1)); // as they came from the network: always summed in the same order
 
-/** m/s of the mapped wind: the middles of the classes that the daily course is read in, and the ends of them. */
-const SPEEDS = [2.5, 5.5, 8.5, 12, 17];
-const ENDS = [0, 4, 7, 10, 14, Infinity];
 /** m/s: sheltered, open and exposed places, by their mean wind at 10 m: the middles and the ends. */
 const MEANS = [2.6, 3.8, 6.5];
 const PLACES = [0, 3.2, 4.8, Infinity];
-/** Each month with the one before and the one after it, for enough hours in every class. */
+/** Each month with the one before and the one after it, for enough hours to fit. */
 const MONTHS = [11, 0, 1];
-/** Under this many hours a class takes the factor of the one below it. */
-const FEW = 60;
+
+/** The three winds of an hour, and ERA5's at 100 m. */
+const rows = year.map(({ at, mapped, wind }, self) => {
+  const others = nearest(year.map((x) => x.at), at.lon, at.lat, self);
+  return Array.from({ length: STEPS }, (_, i): [...Three, number] | null => {
+    if (Number.isNaN(mapped[i])) return null;
+    const around = meanOf(others, ({ k }) => year[k].mapped[i], ({ w }) => w);
+    return [mapped[i], meanOf(DAY_AROUND, (h) => mapped[i + h / 2], () => 1), Number.isNaN(around) ? mapped[i] : around, wind[i]];
+  });
+});
+const monthOf = Array.from({ length: STEPS }, (_, i) => new Date((YEAR_START + i * 7200) * 1000).getUTCMonth());
+
+/** What each of the three counts, by least squares: the normal equations, by elimination. */
+function sharesOf(here: [...Three, number][]): Three {
+  const a = [0, 1, 2].map((i) => [0, 1, 2, 3].map((j) => here.reduce((sum, x) => sum + x[i] * x[j], 0)));
+  for (let i = 0; i < 3; i++)
+    for (let k = 0; k < 3; k++) {
+      if (k === i) continue;
+      const by = a[k][i] / a[i][i];
+      for (let j = i; j < 4; j++) a[k][j] -= by * a[i][j];
+    }
+  return a.map((row, i) => Math.round((1000 * row[3]) / row[i]) / 1000) as Three;
+}
 const daily: DailyWind = {
   means: MEANS,
-  speeds: SPEEDS,
-  factor: MEANS.map((_, place) => {
-    const there = year.filter((x) => x[4] >= PLACES[place] && x[4] < PLACES[place + 1]);
+  shares: MEANS.map((_, place) => {
+    const there = rows.filter((_, k) => year[k].at.mean >= PLACES[place] && year[k].at.mean < PLACES[place + 1]);
     return Array.from({ length: 12 }, (_, month) =>
-      Array.from({ length: 12 }, (_, step) => {
-        const here = there.filter(([m, h]) => h === 2 * step && MONTHS.some((d) => (month + d) % 12 === m));
-        let last = 1;
-        return SPEEDS.map((_, i) => {
-          const of = here.filter(([, , v]) => v >= ENDS[i] && v < ENDS[i + 1]);
-          if (of.length >= FEW) last = Math.round((1000 * of.reduce((a, x) => a + x[3], 0)) / of.reduce((a, x) => a + x[2], 0)) / 1000;
-          return last;
-        });
-      })
+      Array.from({ length: 12 }, (_, step) =>
+        sharesOf(there.flatMap((x) => x.filter((row, i): row is [...Three, number] => row !== null && i % 12 === step && MONTHS.some((d) => (month + d) % 12 === monthOf[i]))))
+      )
     );
   }),
 };
@@ -141,4 +157,4 @@ for (const s of stations) s.mean = Math.round(100 * (s.mean || scale * now.get(s
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
 const cfg: WindConfig = { stations: stations.map((s) => ({ ...s, lon: r4(s.lon), lat: r4(s.lat) })), pooled: { obs: quantiles(obs), era: quantiles(real) }, daily };
 writeWhole(join(ROOT, 'config', 'wind.json'), JSON.stringify(cfg).replaceAll('{"id"', '\n{"id"').replace('"pooled"', '\n"pooled"').replace('"daily"', '\n"daily"') + '\n');
-console.log(`${stations.length} forecast stations, ${fitted} with a wind record of their own, ${obs.length} hours compared, ${year.length} for the course of the day`);
+console.log(`${stations.length} forecast stations, ${year.length} with a wind record of their own, ${obs.length} hours compared, ${rows.flat().filter(Boolean).length} for the day and the stations around`);

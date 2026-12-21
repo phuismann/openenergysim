@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { allocation, congested } from '../src/battery-study.ts';
+import { holds, tuneWeather } from '../src/bench.ts';
 import { BRIDGE, easter, keepCalendar, WINTER } from '../src/calendar.ts';
 import { correct, FLEET, problemsOf, readBase } from '../src/dataset.ts';
 import { daysIn, midnight, recordOf, type Kept } from '../src/days.ts';
@@ -17,12 +18,12 @@ import { store, deliver, orders } from '../src/storage.ts';
 import { dayPrices, PARTS, WIDE } from '../src/plants.ts';
 import { calledFor, paysFrom, readyOf } from '../src/ready.ts';
 import { pair, ReliefWatch, share } from '../src/relief.ts';
-import { DAY, H, hourOf2025, layWindow } from '../src/time.ts';
+import { DAY, H, hourOf2025, layWindow, YEAR_START } from '../src/time.ts';
 import { agreedTrade, exchange, lastKnown, settle, sells, forecast, outlook, type Neighbour, type Offer } from '../src/trade.ts';
 import { SERIES, type Correction, type District, type Plant, type SeriesKey } from '../src/types.ts';
 import { plantOf } from '../src/units.ts';
 import { problemsOfVersion, readVersions, versionOf } from '../src/versions.ts';
-import { byDay, mapWind } from '../src/weather.ts';
+import { mapWind, Sky, windAloft, type ForecastRun, type Three, type WindConfig } from '../src/weather.ts';
 
 const T = (s: string) => Date.parse(s) / 1000;
 const base = readBase();
@@ -51,7 +52,8 @@ test('the days off go by the real date, not by the day of 2025 that a day is lai
   assert.ok(nw.holidays[0].includes(day('2026-12-25')) && nw.holidays[0].includes(day('2026-12-26')));
   assert.ok(!nw.holidays[0].includes(day('2026-12-24')), 'Christmas Eve lies on 25 December 2025 and is no holiday');
   assert.equal(nw.away[day('2026-12-24')], WINTER['12-24']);
-  assert.equal(nw.away[day('2026-12-21')], 0);
+  assert.equal(nw.away[day('2026-12-21')], WINTER['12-21']);
+  assert.equal(nw.away[day('2026-12-18')], 0);
   // A Sunday between the years is quieter than others; a working day has its own measure.
   const load = (s: string) => co.regions[0].engine.loadAt(day(s) * 1440 + 720);
   assert.deepEqual(['2026-12-20', '2026-12-25', '2026-12-27', '2026-12-28', '2027-01-03'].map((s) => Math.round(load(s))), [100, 94, 94, 100, 100]);
@@ -59,6 +61,13 @@ test('the days off go by the real date, not by the day of 2025 that a day is lai
   assert.ok(nw.holidays[0].includes(day('2026-06-04')) && !be.holidays[0].includes(day('2026-06-04')));
   assert.deepEqual([nw.away[day('2026-06-05')], be.away[day('2026-06-05')]], [BRIDGE, 0]);
   assert.deepEqual([2025, 2026, 2027, 2038].map((y) => new Date(easter(y) * 1000).toISOString().slice(5, 10)), ['04-20', '04-05', '03-28', '04-25']);
+});
+
+test('no working day from 20 December to 6 January lacks its own measure', () => {
+  for (let d = T('2026-12-20T00:00Z'); d <= T('2027-01-06T00:00Z'); d += DAY) {
+    const date = new Date(d * 1000).toISOString().slice(5, 10);
+    if (!['12-25', '12-26', '01-01'].includes(date)) assert.ok(WINTER[date] >= 0.1 && WINTER[date] <= 2, date);
+  }
 });
 
 test('a correction changes its target only, and the version', () => {
@@ -526,29 +535,99 @@ test('the wind map keeps order past both its ends', () => {
   for (let i = 1; i < v.length; i++) assert.ok(v[i] > v[i - 1]);
 });
 
-test('the wind at 100 m is brought down at noon more than at night, most in summer and in light wind', () => {
-  const { daily, stations } = JSON.parse(readFileSync(new URL('../config/wind.json', import.meta.url), 'utf8'));
-  assert.equal(daily.factor.length, daily.means.length);
-  for (const place of daily.factor) {
+test('the wind at 100 m is brought down at noon more than at night, and a still hour in a windy night is no calm', () => {
+  const { daily, stations } = JSON.parse(readFileSync(new URL('../config/wind.json', import.meta.url), 'utf8')) as WindConfig;
+  assert.equal(daily.shares.length, daily.means.length);
+  for (const place of daily.shares) {
     assert.equal(place.length, 12);
     for (const month of place) {
       assert.equal(month.length, 12);
-      for (const row of month) assert.ok(row.length === daily.speeds.length && row.every((x: number) => x > 0.4 && x < 2));
+      for (const three of month) {
+        const sum = three.reduce((x, y) => x + y, 0);
+        assert.ok(three.length === 3 && three.every((x) => x > -0.5 && x < 1.5) && sum > 0.5 && sum < 1.5);
+      }
     }
   }
-  assert.ok(stations.every((s: { mean: number }) => s.mean > 0.5 && s.mean < 14));
-  const at = (time: string, wind: number, mean = 3) => byDay(daily, T(time), wind, mean) / wind;
-  assert.ok(at('2026-12-15T12:00Z', 8) < at('2026-12-15T02:00Z', 8) - 0.05);
-  assert.ok(at('2026-07-15T12:00Z', 8) < at('2026-12-15T12:00Z', 8));
-  assert.ok(at('2026-12-15T12:00Z', 16) > at('2026-12-15T12:00Z', 6));
-  assert.ok(at('2026-12-15T12:00Z', 10, 7) > at('2026-12-15T12:00Z', 10, 2.5) + 0.05, 'at sea the wind hardly knows the hour');
-  // Between two hours of the table, and past both ends of its speeds.
-  const place = (x: number) => Array.from({ length: 12 }, () => Array.from({ length: 12 }, (_, i) => (i === 0 ? [x, x] : [2 * x, 3 * x])));
-  const flat = { means: [3, 7], speeds: [5, 10], factor: [place(1), place(2)] };
-  assert.equal(byDay(flat, T('2026-01-01T01:00Z'), 5, 3), 7.5);
-  assert.equal(byDay(flat, T('2026-01-01T04:00Z'), 20, 1), 60);
-  assert.equal(byDay(flat, T('2026-01-01T23:00Z'), 1, 3), 1.5);
-  assert.equal(byDay(flat, T('2026-01-01T00:00Z'), 5, 5), 7.5);
+  assert.ok(stations.every((x) => x.mean > 0.5 && x.mean < 14));
+  const at = (time: string, wind: Three, mean = 3) => windAloft(daily, T(time), wind, mean);
+  const same = (v: number): Three => [v, v, v];
+  assert.ok(at('2026-12-15T12:00Z', same(8)) < at('2026-12-15T02:00Z', same(8)) - 0.4);
+  assert.ok(at('2026-07-15T12:00Z', same(8)) < at('2026-12-15T12:00Z', same(8)));
+  assert.ok(at('2026-12-15T12:00Z', same(10), 7) > at('2026-12-15T12:00Z', same(10), 2.5) + 0.5, 'at sea the wind hardly knows the hour');
+  assert.ok(at('2026-12-15T02:00Z', [1, 6, 6]) > 3 * at('2026-12-15T02:00Z', [1, 1, 1]));
+  // Between two hours of the table and between two kinds of places, and never under nought.
+  const place = (x: number) => Array.from({ length: 12 }, () => Array.from({ length: 12 }, (_, i): Three => (i === 0 ? [x, 0, 0] : [0, x, 2 * x])));
+  const plain = { means: [3, 7], shares: [place(1), place(2)] };
+  assert.equal(windAloft(plain, T('2026-01-01T00:00Z'), [5, 0, 0], 3), 5);
+  assert.equal(windAloft(plain, T('2026-01-01T01:00Z'), [5, 1, 2], 3), 5);
+  assert.equal(windAloft(plain, T('2026-01-01T04:00Z'), [5, 1, 2], 9), 10);
+  assert.equal(windAloft(plain, T('2026-01-01T23:00Z'), [4, 1, 1], 3), 3.5);
+  assert.equal(windAloft(plain, T('2026-01-01T00:00Z'), [5, 0, 0], 5), 7.5);
+  assert.equal(windAloft(plain, T('2026-01-01T00:00Z'), [-1, 0, 0], 5), 0);
+});
+
+/** Two days of a field of four cells a degree apart. The usual wind is 8 m/s in the west and 4 in the east. */
+function smallField() {
+  const cells = 4;
+  const wind = () => new Int8Array(24 * cells);
+  const slow = () => new Uint8Array(16 * cells);
+  return {
+    north: 51, west: 9, step: 1, rows: 2, cols: 2, cells, windStep: 2, slowStep: 3,
+    u: wind(), v: wind(), temp: new Int8Array(16 * cells), cloud: slow(), sun: new Uint8Array(48 * cells), rain: slow(),
+    yearMean: () => Float32Array.from([8, 4, 8, 4]),
+    spot: (lon: number, lat: number) => ({ i: [Math.round(51 - lat) * 2 + Math.round(lon - 9)], w: [1] }),
+  };
+}
+
+test('a place takes from the stations how windy it is, and a station without a record is not heard beside one with it', () => {
+  const as = { obs: [1, 2, 3, 4, 5, 6], era: [1, 2, 3, 4, 5, 6] };
+  const shares = [0, 1].map(() => Array.from({ length: 12 }, () => Array.from({ length: 12 }, (): Three => [0.5, 0.25, 0.25])));
+  const known = { id: 'known', lon: 9, lat: 51, mean: 5, wind: as };
+  const cfg: WindConfig = { stations: [known, { id: 'other', lon: 10, lat: 51, mean: 5 }], pooled: as, daily: { means: [3, 7], shares } };
+  const run = (from: number, hours: number, winds: Record<string, number>): ForecastRun => {
+    const every = (v: number) => new Array<number>(hours).fill(v);
+    return { issue: '', from: YEAR_START + from * 3600, stations: Object.entries(winds).map(([id, v]) => ({ id, ff: every(v), dd: every(270), temp: every(0), cloud: every(0), sun: every(0), rain: every(0) })) };
+  };
+  const field = smallField();
+  const sky = new Sky(field as never, cfg);
+  const at = (hour: number) => Array.from({ length: 4 }, (_, c) => Math.hypot(field.u[(hour / 2) * 4 + c], field.v[(hour / 2) * 4 + c]) / 2);
+  sky.lay([run(0, 48, { known: 4, other: 20 })], 0, 1);
+  assert.deepEqual(at(24), [4, 2, 4, 2]);
+  sky.lay([run(0, 48, { known: 4, other: 20 })], 0, 1.5);
+  assert.deepEqual(at(24), [6, 3, 6, 3]);
+  // Alone it is heard, and its wind too goes by what is usual where it stands.
+  sky.lay([run(0, 48, { other: 4 })], 0, 1);
+  assert.deepEqual(at(24), [8, 4, 8, 4]);
+  // The day around the first hours of a run reaches back into the one before it: 6 hours of 8 m/s and 7 of 2.
+  sky.lay([run(0, 48, { known: 8 }), run(24, 24, { known: 2 })], 0, 1);
+  assert.deepEqual([at(22)[0], at(24)[0], at(46)[0]], [8, 2.5, 2]);
+  // Without a run the field is the engine's own again.
+  sky.lay([], 0, 1);
+  assert.deepEqual(at(24), [0, 0, 0, 0]);
+});
+
+test('a week whose days all ask for the same wind is taken at its word, one that is torn between them only in part', () => {
+  const week = (by: number[]) => holds(by.map((x, i) => ({ real: (400 + 50 * i) * x, model: 400 + 50 * i })));
+  assert.equal(week([1.2]), 0.5);
+  assert.ok(week([1.2, 1.2, 1.2, 1.2, 1.2, 1.2, 1.2]) > 0.999);
+  assert.ok(week([1.25, 1.1, 1.2, 1.15, 1.2, 1.1, 1.25]) > 0.9);
+  const torn = week([1.7, 0.7, 1.5, 0.9, 1.8, 0.7, 1.6]);
+  assert.ok(torn > 0.2 && torn < 0.6, `${torn}`);
+});
+
+test('the wind factor is the one that meets what was measured', () => {
+  let c = { runs: [], shift: 0, windFactor: 1, sunFactor: 1, gas: null };
+  const flat = (hours: number, v: number) => new Map(Array.from({ length: hours }, (_, i) => [i * 3600, v]));
+  const asked = (hours: number, ahead?: boolean) => {
+    const bench = { set: (x: typeof c) => void (c = x), run: () => ({ series: { wind: flat(hours, 10_000 * c.windFactor), solar: flat(hours, 500) } }) };
+    return tuneWeather(bench as never, '', c = { ...c, windFactor: 1 }, { series: { wind: flat(hours, 12_000), solar: flat(hours, 1000) } } as never, 0, hours * 3600, ahead);
+  };
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.006, `${a}, not ${b}`);
+  assert.equal(asked(19), null);
+  near(asked(168)!.windFactor, 1.2);
+  near(asked(24)!.windFactor, 1.1);
+  near(asked(24, false)!.windFactor, 1.2);
+  assert.ok(asked(24)!.sunFactor < 1.12 && asked(24, false)!.sunFactor > 1.8, 'a dark day is no measure of the sun for the days after it');
 });
 
 test('a hole in a ring is outside', () => {

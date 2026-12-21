@@ -268,16 +268,33 @@ export interface Tuning {
 
 /** GWh of sun that the days read have to weigh up before their own factor counts as much as none: three dark days in winter are no measure. */
 const SUN_WEIGHT = 100;
+/** How far the wind of a whole week is off as a rule: a tenth. In 2025 and 2026 the three days after a week came out a twentieth nearer with it than with the week's whole factor. */
+const WIND_VARIES = 0.1;
 
 /**
- * The wind and the sun factor that meet what was measured in [from, to), or null with under twenty hours. Of as many
- * days as there are forecasts for, up to a week: from a single day the wind came out a quarter further off (2025).
+ * How much of the wind's factor of some days holds for the days after them, by what was measured and modelled on each: nearly
+ * all of it when they all ask for the same, little when one is far over and the next far under. A single day tells nothing of that.
  */
-export function tuneWeather(b: Bench, state: string, c: Conditions, m: Measured, from: number, to: number): { windFactor: number; sunFactor: number } | null {
+export function holds(days: { real: number; model: number }[]): number {
+  if (days.length < 3) return 0.5;
+  const all = days.reduce((a, d) => a + d.model, 0);
+  const off = days.map((d) => ({ by: Math.log(d.real / d.model), w: d.model / all }));
+  const mean = off.reduce((a, x) => a + x.w * x.by, 0);
+  const squares = off.reduce((a, x) => a + x.w ** 2, 0);
+  const error = (off.reduce((a, x) => a + x.w * (x.by - mean) ** 2, 0) * squares) / (1 - squares);
+  return WIND_VARIES ** 2 / (WIND_VARIES ** 2 + error);
+}
+
+/**
+ * The wind and the sun factor for the days after [from, to), from what was measured in it, or null with under twenty hours.
+ * Of as many days as there are forecasts for, up to a week: from a single day the wind came out a quarter further off (2025).
+ * `ahead` false: those that meet the hours themselves.
+ */
+export function tuneWeather(b: Bench, state: string, c: Conditions, m: Measured, from: number, to: number, ahead = true): { windFactor: number; sunFactor: number } | null {
   const hs: number[] = [];
   for (let h = from; h < to; h += H) if (m.series.wind.has(h) && m.series.solar.has(h)) hs.push(h);
   if (hs.length < 20) return null;
-  const sum = (s: Hourly) => hs.reduce((a, h) => a + s.get(h)!, 0);
+  const sum = (s: Hourly, over = hs) => over.reduce((a, h) => a + s.get(h)!, 0);
   const at = (windFactor: number) => {
     b.set({ ...c, windFactor, sunFactor: 1 });
     return b.run(state, c.shift, from, to).series;
@@ -298,7 +315,14 @@ export function tuneWeather(b: Bench, state: string, c: Conditions, m: Measured,
     [x, off] = [next, then];
   }
   const [real, model] = [sum(m.series.solar) / 1000, sum(s.solar) / 1000];
-  return { windFactor: Math.round(x * 1000) / 1000, sunFactor: Math.round(((real + SUN_WEIGHT) / (model + SUN_WEIGHT)) * 1000) / 1000 };
+  const days: { real: number; model: number }[] = [];
+  for (let d = Math.floor(from / DAY) * DAY; d < to; d += DAY) {
+    const day = hs.filter((h) => h >= d && h < d + DAY);
+    if (day.length > 18) days.push({ real: sum(m.series.wind, day), model: sum(s.wind, day) });
+  }
+  const [weight, part] = ahead ? [SUN_WEIGHT, holds(days)] : [1, 1];
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  return { windFactor: round(1 + part * (x - 1)), sunFactor: round((real + weight) / (model + weight)) };
 }
 
 /**

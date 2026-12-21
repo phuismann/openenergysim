@@ -79,7 +79,10 @@ if (!tuning) {
   if (sky) c = { ...c, ...sky };
   bench.setMarkets(m, shift, tuneFrom, to);
   bench.set(c);
-  const gas = tuneGas(bench, bench.stateAt(tuneFrom, shift, data.version), c, m, Math.max(tuneFrom, first), from);
+  const lastDay = bench.stateAt(tuneFrom, shift, data.version);
+  // The gas price is read under the wind and the sun that the last day had: wind that the model missed would pass for dear gas.
+  const had = tuneWeather(bench, lastDay, c, m, Math.max(tuneFrom, first), from, false);
+  const gas = tuneGas(bench, lastDay, { ...c, ...had }, m, Math.max(tuneFrom, first), from);
   if (sky || gas) {
     tuning = { windFactor: c.windFactor, sunFactor: c.sunFactor, gasEurPerMWh: gas ?? c.gas, from: Math.max(since, first), to: from };
     keepTuning(data.version, from, tuning);

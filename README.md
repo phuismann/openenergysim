@@ -131,19 +131,23 @@ with its reason.
 
 1. Fetch DWD's point forecasts (330 stations) and lay them over the engine's 2025 weather. Their wind is given at 10 m.
    It is brought to 100 m for each station, and for the month and the hour, because the two are close by day and far
-   apart by night (`config/wind.json`).
+   apart by night, and from the day around the hour and the nearest other stations, because a still hour on the ground
+   is not always a calm above (`config/wind.json`). It is read at the 39 stations with a wind record of their own, and
+   at another only where none of them is near.
 2. Fetch measured power, border trade and day-ahead prices from Energy-Charts.
 3. Bring the engine's plants of 2025 to today (`src/engine.ts`): wind and sun by what was built since, the sun
    to what reaches the public grid, biomass to what it makes in that month of the year
    (`data/plants/biomass-months.json`), and the pumped storage of the register added.
-4. Bring the load to Germany's measured curve of 2025 (`config/load-2025.json`), with the holidays and the days between
+4. Bring the load to Germany's measured curve of 2025 (`config/load-2025.json`), with the holidays and the days around
    Christmas and New Year at their real date (`src/calendar.ts`). Set from the
    seven days before the first hour shown what the plants can really do (`src/ready.ts`): the most lignite and hard coal
    of the newest hours that paid for all of it, so that a block out of service counts as gone, and the price from which
    they ran; the mean of hydro; the most and the least gas, and the least lignite and hard coal (a block does not stop
    for one cheap night, and heat is wanted at any price); and the supply the engine has no source for, about 5 GW.
 5. Set three values on the days before the first hour shown: a factor for the wind and one for the sun on up to a
-   week, and a gas price on the last day. The hours shown are never used for it.
+   week, and a gas price on the last day, read under the wind and the sun that day had. The more alike the days
+   of the week were, the more of the wind's factor is taken: what a single day is off by has mostly faded two days later.
+   The hours shown are never used for it.
 6. Clear one German price for generation, battery and pumped-hydro orders and trade every
    quarter-hour (`src/trade.ts`). What crosses each border was agreed on the exchange the day before, and the
    country's own plants and stores make the rest. Each storage fleet bids the opportunity cost of energy over a rolling day

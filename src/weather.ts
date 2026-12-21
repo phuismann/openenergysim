@@ -5,8 +5,12 @@
  * A station's wind is given at 10 m; the engine reads ERA5's wind at 100 m. Each station gets
  * a map from one to the other by quantiles (src/calibrate.ts, config/wind.json); one without a
  * record of its own takes the map of all of them together. By day the air mixes and the wind at 10 m
- * comes near the one at 100 m, by night it falls asleep under it: `daily` is what the map misses of that,
- * a third at a sheltered place in the south, next to nothing at sea.
+ * comes near the one at 100 m, by night it falls asleep under it, and then an hour at one station does not
+ * tell a windy night from a calm. The day around the hour and the stations around the place do: `daily`
+ * says how much each of the three counts.
+ *
+ * A place between the stations takes from them how windy it is beside its usual wind, not the m/s: the coast's
+ * wind does not blow inland.
  */
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -34,13 +38,13 @@ export interface PlacedStation {
   mean: number;
   wind?: WindMap;
 }
-/** What the 100 m wind is of the mapped one, by how open the place is, month (12), every second hour UTC (12) and speed. */
+/** The mapped wind of an hour, its mean over the day around it, and that of the nearest other stations: three speeds, or what each counts. */
+export type Three = [own: number, day: number, around: number];
+/** What the 100 m wind is put together from, by how open the place is, month (12) and every second hour UTC (12). */
 export interface DailyWind {
   /** m/s of a place's mean wind at 10 m that the tables stand at, ascending */
   means: number[];
-  /** m/s of the mapped wind that the factors stand at, ascending */
-  speeds: number[];
-  factor: number[][][][];
+  shares: Three[][][];
 }
 export interface WindConfig {
   stations: PlacedStation[];
@@ -144,18 +148,36 @@ export function mapWind({ obs, era }: WindMap, ff: number): number {
   return era[i] + (era[i + 1] - era[i]) * k;
 }
 
-/** The mapped wind of a real hour, brought to what blows at 100 m at that time of the day and the year. */
-export function byDay({ means, speeds, factor }: DailyWind, at: number, wind: number, mean: number): number {
+/** The wind at 100 m in a real hour, at a place with that mean wind at 10 m. */
+export function windAloft({ means, shares }: DailyWind, at: number, wind: Three, mean: number): number {
   const time = new Date(at * 1000);
   const month = time.getUTCMonth();
   const step = time.getUTCHours() / 2;
   const [hour, next] = [Math.floor(step), Math.ceil(step) % 12];
   const [m, km] = between(means, mean);
-  const [s, ks] = between(speeds, wind);
   const mix = (a: number, b: number, k: number) => a + (b - a) * k;
-  const of = (place: number, h: number) => mix(factor[place][month][h][s], factor[place][month][h][s + 1], ks);
+  const of = (place: number, h: number) => shares[place][month][h].reduce((a, share, i) => a + share * wind[i], 0);
   const now = (h: number) => mix(of(m, h), of(m + 1, h), km);
-  return wind * mix(now(hour), now(next), step % 1);
+  return Math.max(0, mix(now(hour), now(next), step % 1));
+}
+
+/** The hours beside an hour that its day around is read at. */
+export const DAY_AROUND = [-12, -10, -8, -6, -4, -2, 0, 2, 4, 6, 8, 10, 12];
+/** km: the wind of a station without a record is read only where none with one stands this near. */
+const REACH = 150;
+
+/** The weighed mean of what is there, or NaN where nothing is. */
+export function meanOf<T>(xs: T[], value: (x: T) => number | null | undefined, weight: (x: T) => number): number {
+  let sum = 0;
+  let ws = 0;
+  for (const x of xs) {
+    const v = value(x);
+    if (v === null || v === undefined || !Number.isFinite(v)) continue;
+    const w = weight(x);
+    sum += v * w;
+    ws += w;
+  }
+  return ws ? sum / ws : NaN;
 }
 
 /** The knot under a value, and how far it is on the way to the next: from 0 to 1, also past both ends. */
@@ -166,27 +188,44 @@ function between(knots: number[], x: number): [knot: number, share: number] {
 }
 
 const km = (a: PlacedStation, lon: number, lat: number) => Math.hypot((a.lon - lon) * 111.32 * Math.cos(((a.lat + lat) / 2) * (Math.PI / 180)), (a.lat - lat) * 110.57);
+/** The four stations nearest to a place, weighed by inverse distance squared. `but`: a station that is not asked. */
+export const nearest = (at: PlacedStation[], lon: number, lat: number, but = -1): { k: number; w: number }[] =>
+  at.map((p, k) => ({ k, d: km(p, lon, lat) })).filter(({ k }) => k !== but).sort((a, b) => a.d - b.d).slice(0, 4).map(({ k, d }) => ({ k, w: 1 / Math.max(1, d) ** 2 }));
 const clamp = (x: number, a: number, b: number) => Math.round(Math.min(b, Math.max(a, x)));
 const ARRAYS = ['u', 'v', 'temp', 'cloud', 'sun', 'rain'] as const;
+
+/** The wind that a run brings, in shares of the usual wind at each of its stations. */
+interface RunWind {
+  /** each cell's nearest stations among those the wind is read at */
+  near: { k: number; w: number }[][];
+  /** by station and hour of the run */
+  shares: (number | null)[][];
+}
 
 /** The engine's weather field, with a way back to 2025's own. */
 export class Sky {
   private readonly era: Engine;
   private readonly base: Record<string, Int8Array | Uint8Array>;
   private readonly cfg: WindConfig;
+  /** m/s at 100 m: the mean of the engine's own year in each cell */
+  private readonly usual: Float32Array;
   /** each cell's nearest stations, by the stations a run holds */
   private readonly nearBy = new Map<string, { k: number; w: number }[][]>();
+  /** the wind of the runs last laid: the tuning lays the same ones again with another factor */
+  private winds: { runs: ForecastRun[]; of: RunWind[] } = { runs: [], of: [] };
 
   constructor(era: Engine, cfg: WindConfig) {
     this.era = era;
     this.cfg = cfg;
     this.base = Object.fromEntries(ARRAYS.map((f) => [f, era[f].slice()]));
+    this.usual = era.yearMean('wind');
   }
 
   /** 2025's field again, then each run over the last, in order, its wind times `windFactor`. */
   lay(runs: ForecastRun[], shift: number, windFactor: number): void {
     for (const f of ARRAYS) this.era[f].set(this.base[f]);
-    for (const r of runs) this.layOne(r, shift, windFactor);
+    if (this.winds.runs !== runs) this.winds = { runs, of: this.windOf(runs) };
+    for (const [i, r] of runs.entries()) this.layOne(r, this.winds.of[i], shift, windFactor);
   }
 
   /** What lies in the field from a real hour on, as the published file holds it. */
@@ -207,7 +246,7 @@ export class Sky {
     return { north: era.north, west: era.west, step: era.step, rows: era.rows, cols: era.cols, wind: { ...wind, u, v: cut(era.v, era.windStep).bytes }, cloud: { ...cloud, cover }, rain: { ...rain, fall }, sun: { ...sun, light } };
   }
 
-  /** The nearest four stations, weighed by inverse distance squared. */
+  /** The nearest stations of each cell. */
   private near(at: PlacedStation[]): { k: number; w: number }[][] {
     const key = at.map((p) => p.id).join();
     let near = this.nearBy.get(key);
@@ -216,14 +255,46 @@ export class Sky {
       near = Array.from({ length: era.cells }, (_, cell) => {
         const lat = era.north - Math.floor(cell / era.cols) * era.step;
         const lon = era.west + (cell % era.cols) * era.step;
-        return at.map((p, k) => ({ k, d: km(p, lon, lat) })).sort((a, b) => a.d - b.d).slice(0, 4).map(({ k, d }) => ({ k, w: 1 / Math.max(1, d) ** 2 }));
+        return nearest(at, lon, lat);
       });
       this.nearBy.set(key, near);
     }
     return near;
   }
 
-  private layOne(run: ForecastRun, shift: number, windFactor: number): void {
+  /**
+   * The wind at 100 m over the stations of each run. It is read at those whose own record says what their wind at 10 m
+   * is worth, and at another only where none of them is near.
+   */
+  private windOf(runs: ForecastRun[]): RunWind[] {
+    const { era, usual, cfg } = this;
+    const placed = new Map(cfg.stations.map((s) => [s.id, s]));
+    // By station and hour, as the runs up to each one have it: the day around an hour reaches back before its run.
+    const mapped = new Map(cfg.stations.map((s) => [s.id, new Map<number, number>()]));
+    return runs.map((run) => {
+      const all = run.stations.filter((s) => placed.has(s.id)).map((s) => ({ ff: s.ff, at: placed.get(s.id)!, wind: mapped.get(s.id)! }));
+      const known = all.filter(({ at }) => at.wind);
+      const st = all.filter(({ at }) => at.wind || !known.some((x) => km(x.at, at.lon, at.lat) < REACH));
+      for (const { ff, at, wind } of st) ff.forEach((v, i) => v !== null && wind.set(run.from + i * H, mapWind(at.wind ?? cfg.pooled, v)));
+      const places = st.map(({ at }) => at);
+      const shares = st.map(({ ff, at, wind }, self) => {
+        const others = nearest(places, at.lon, at.lat, self);
+        const { i: cells, w: parts } = era.spot(at.lon, at.lat) as { i: number[]; w: number[] };
+        const here = cells.reduce((a, cell, j) => a + usual[cell] * parts[j], 0);
+        return ff.map((v, i) => {
+          if (v === null) return null;
+          const t = run.from + i * H;
+          const own = wind.get(t)!;
+          const day = meanOf(DAY_AROUND, (h) => wind.get(t + h * H), () => 1);
+          const around = meanOf(others, ({ k }) => st[k].wind.get(t), ({ w }) => w);
+          return windAloft(cfg.daily, t, [own, day, Number.isNaN(around) ? own : around], at.mean) / here;
+        });
+      });
+      return { near: this.near(places), shares };
+    });
+  }
+
+  private layOne(run: ForecastRun, wind: RunWind, shift: number, windFactor: number): void {
     const era = this.era;
     const { cells } = era;
     const placed = new Map(this.cfg.stations.map((s) => [s.id, s]));
@@ -231,25 +302,14 @@ export class Sky {
     const at = st.map((s) => placed.get(s.id)!);
     const near = this.near(at);
     const hours = Math.max(...st.map((s) => s.temp.length));
-    const wind100 = st.map((s, k) => s.ff.map((v, i) => (v === null ? null : windFactor * byDay(this.cfg.daily, run.from + i * H, mapWind(at[k].wind ?? this.cfg.pooled, v), at[k].mean))));
-    const mix = (cell: number, value: (k: number) => number | null | undefined): number => {
-      let sum = 0;
-      let ws = 0;
-      for (const { k, w } of near[cell]) {
-        const v = value(k);
-        if (v === null || v === undefined || !Number.isFinite(v)) continue;
-        sum += v * w;
-        ws += w;
-      }
-      return ws ? sum / ws : NaN;
-    };
+    const mix = (cell: number, value: (k: number) => number | null | undefined) => meanOf(near[cell], ({ k }) => value(k), ({ w }) => w);
     const field = (f: Field, i: number) => (k: number) => st[k][f][i];
     for (let i = 0; i < hours; i++) {
       const h = Math.round(hourOf2025(run.from + i * H, shift));
       if (h < 0) continue;
       if (h % era.windStep === 0 && (h / era.windStep) * cells < era.u.length)
         for (let c = 0, o = (h / era.windStep) * cells; c < cells; c++) {
-          const speed = mix(c, (k) => wind100[k][i]);
+          const speed = windFactor * this.usual[c] * meanOf(wind.near[c], ({ k }) => wind.shares[k][i], ({ w }) => w);
           // The direction is a mean of unit vectors, the speed set after.
           const part = (f: (a: number) => number) =>
             mix(c, (k) => {

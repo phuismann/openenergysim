@@ -35,10 +35,11 @@ const BY_STATE: Record<string, readonly (number | string)[]> = {
 
 /**
  * Between the years, by date: the mean of the winters from 2022/23 to 2025/26 (Energy-Charts), each beside the working
- * days of its own December and January, with the temperature's part taken out as the engine reckons it.
+ * days of its own December and January, with the temperature's part taken out as the engine reckons it. The 20th and 21st
+ * come from the eleven winters since 2015/16, on the measure of the 22nd: in the last four they were working days five times.
  */
 export const WINTER: Record<string, number> = {
-  '12-22': 0.5, '12-23': 0.85, '12-24': 1.6, '12-27': 1.3, '12-28': 0.9, '12-29': 0.95, '12-30': 1.1, '12-31': 1.5,
+  '12-20': 0.25, '12-21': 0.4, '12-22': 0.5, '12-23': 0.85, '12-24': 1.6, '12-27': 1.3, '12-28': 0.9, '12-29': 0.95, '12-30': 1.1, '12-31': 1.5,
   '01-02': 0.7, '01-03': 0.5, '01-04': 0.1, '01-05': 0.3, '01-06': 0.4,
 };
 /** The load of a day off from Christmas Eve to New Year's Day, of a usual one: the works that run through a Sunday stand still too. */
