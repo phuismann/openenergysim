@@ -5,7 +5,7 @@
  *
  * A version runs beside the country as it is, in the same minute and from the same inputs, so that what differs comes
  * from the change alone. Nobody agreed any trade with a Germany that does not exist: its neighbours answer to its price
- * (`settleVersion` in trade.ts). All of it is simulated, and nothing can be measured beside it.
+ * (`settle` in trade.ts). All of it is simulated, and nothing can be measured beside it.
  */
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -97,7 +97,7 @@ export function versionOf(d: Dataset, v: Version): Dataset {
   return stamp({ ...d, built, ...(Object.keys(scale).length ? { scale } : {}), lines: [...d.lines, ...more] });
 }
 
-/** What the last run of the country as it is was made from. The trade's prices of that run are still on the bench. */
+/** What the last run of the country as it is was made from. */
 export interface Beside {
   bench: Bench;
   data: Dataset;
@@ -131,7 +131,17 @@ export function versionsFile(b: Beside, generatedAt: string, say: (text: string)
   if (was && was.of === of && was.gridVersion === b.data.version && was.from === iso(b.from) && Date.parse(generatedAt) - Date.parse(was.generatedAt) < GOOD_FOR) return was;
   const hours = Math.round((b.to - b.from) / H);
   const today = { lines: packLoads(b.today.flows, b.data.lines), relief: reliefOf(b.today, b.data, hours) };
+  // One that fails is told and left out: the others still go out, and are not made again every quarter of an hour.
   const versions = all.flatMap((v) => {
+    try {
+      return made(v);
+    } catch (e) {
+      return say(`version ${v.id} left out: ${(e as Error).stack}`), [];
+    }
+  });
+  return { contract: 1, kind: 'versions', generatedAt, gridVersion: b.data.version, of, from: iso(b.from), hours, today, versions };
+
+  function made(v: Version): VersionRun[] {
     const t0 = performance.now();
     const wrong = problemsOfVersion(v, b.data);
     if (wrong.length) return say(`version ${v.id} left out: ${wrong.join('; ')}`), [];
@@ -143,8 +153,7 @@ export function versionsFile(b: Beside, generatedAt: string, say: (text: string)
     const out = pack(v, d, sim, b, heldOf(today.relief));
     say(`version ${v.id}: ${Object.entries(out.figures).map(([k, [a, z]]) => `${k} ${a} -> ${z}`).join(', ')} in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
     return [out];
-  });
-  return { contract: 1, kind: 'versions', generatedAt, gridVersion: b.data.version, of, from: iso(b.from), hours, today, versions };
+  }
 }
 
 /** MW curtailed in all the country, hour by hour. */

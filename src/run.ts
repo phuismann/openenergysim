@@ -11,12 +11,13 @@
  * Once an hour the other versions of the country are run beside it (versions.ts).
  */
 import { join } from 'node:path';
+import { batteryWatch } from './battery-study.ts';
 import { Bench, keepTuning, keptTuning, tuneGas, tuneWeather, windConfig, type Conditions } from './bench.ts';
 import { correct, readBase, readCorrections } from './dataset.ts';
 import { daysFile, keepDay } from './days.ts';
 import { installedByState, landsIn, readDistricts, smallSolar } from './districts.ts';
 import { toEdm } from './edm.ts';
-import { engineVersion, isSimulated, ROOT } from './engine.ts';
+import { engineVersion, isSimulated, ROOT, RULES, loadEngine } from './engine.ts';
 import { lineEnds, packLoads, shownLines } from './lines.ts';
 import { measured, score, type Hourly } from './measured.ts';
 import { readJson, writeWhole } from './net.ts';
@@ -89,7 +90,8 @@ if (tuning) c = { ...c, windFactor: tuning.windFactor, sunFactor: tuning.sunFact
 bench.set(c);
 const state = bench.stateAt(tuneFrom, shift, data.version);
 const districts = readDistricts(ROOT);
-const sim = bench.run(state, shift, from, to, { lines: data.lines, districts: districts.rows });
+const storage=batteryWatch({mw:0,hours:4,efficiency:.88},{},(await loadEngine()).vreOf);
+const sim = bench.run(state, shift, from, to, { lines: data.lines, districts: districts.rows, prepare:storage.prepare, afterStep:storage.afterStep });
 Bench.forgetStates(today - 9 * DAY);
 
 const hours = Math.round((to - from) / H);
@@ -104,6 +106,7 @@ const at = new Date().toISOString();
 const installed = installedByState(ROOT, data);
 
 const run: RunFile = {
+  rules:RULES, storage:storage.storage(),
   contract: 1,
   kind: 'run',
   generatedAt: at,

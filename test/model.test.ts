@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { allocation, congested } from '../src/battery-study.ts';
 import { correct, FLEET, problemsOf, readBase } from '../src/dataset.ts';
 import { daysIn, midnight, recordOf, type Kept } from '../src/days.ts';
 import { installedByState, landsIn, readDistricts, smallSolar } from '../src/districts.ts';
@@ -11,11 +12,12 @@ import { lineEnds, packLoads, shownLines } from '../src/lines.ts';
 import { setLinks } from '../src/links.ts';
 import { BORDERS, hourly, score, tradeOf, type Hourly, type Measured } from '../src/measured.ts';
 import { placesFiles, readOutlines } from '../src/places.ts';
+import { store, deliver, orders } from '../src/storage.ts';
 import { dayPrices } from '../src/plants.ts';
 import { readyOf } from '../src/ready.ts';
 import { pair, ReliefWatch, share } from '../src/relief.ts';
 import { DAY, H, hourOf2025, layWindow } from '../src/time.ts';
-import { agreedTrade, lastKnown, settle, settleVersion, type Neighbour, type Offer } from '../src/trade.ts';
+import { agreedTrade, lastKnown, settle, sells, forecast, outlook, type Neighbour, type Offer } from '../src/trade.ts';
 import { SERIES, type Correction, type District, type Plant, type SeriesKey } from '../src/types.ts';
 import { plantOf } from '../src/units.ts';
 import { problemsOfVersion, readVersions, versionOf } from '../src/versions.ts';
@@ -67,23 +69,67 @@ test('what was built since 2025 stands in the month, and there is less of it bef
   assert.ok(now.wind_onshore > 1.1 && now.wind_offshore > 1.27);
 });
 
-test('what was agreed crosses the border, and the plants of all states make the rest, the cheapest first', () => {
-  // The north: a load of 10 and 30 of wind. The south: a load of 40, 20 of plant at 80 and 20 at 120.
-  const [north, south]: Offer[] = [{ base: -10, prices: [0], mw: [30] }, { base: -40, prices: [80, 120], mw: [20, 20] }];
-  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.01, `${a} is not ${b}`);
-  const abroad = (x: Partial<Neighbour>): Neighbour => ({ agreed: 10, price: 80, cap: 50, rise: 1000, ...x });
-  const take = settle([north, south], [abroad({})]);
-  near(take.sent[0], 20);
-  near(take.sent[1], -30);
-  assert.ok(Math.abs(take.price - 80) <= 0.5, `${take.price}`);
-  // Agreed to sell instead: the dear plant has to run, and what was agreed still crosses.
-  const give = settle([north, south], [abroad({ agreed: -10 })]);
-  near(give.sent[0] + give.sent[1], 10);
-  assert.ok(give.price > 100, `${give.price}`);
-  // A deep market next door holds the price near its own. What crosses the border is not changed by that.
-  const deep = settle([north, south], [abroad({ agreed: -10, rise: 0.1 })]);
-  assert.ok(deep.price < 85, `${deep.price}`);
-  near(deep.sent[0] + deep.sent[1], 10);
+test('one bounded price clears a schedule, including responsive neighbours', () => {
+  const abroad:Neighbour[] = [{agreed:4, price:80, cap:8, rise:0.5}];
+  const home:Offer={base:-15,prices:[0,80,120],mw:[5,10,5]};
+  const a=settle([home],abroad);
+  assert.ok(Math.abs(a.price-80)<.5);
+  assert.ok(Math.abs(a.trade[0]+a.sent[0])<1e-8);
+  assert.equal(sells({...abroad[0],agreed:17},100),8);
+  assert.equal(sells(abroad[0],-100),-8);
+  assert.deepEqual(settle([home],abroad),a);
+  assert.ok(Math.abs(forecast([home],abroad,10).price-a.price)<1e-7);
+  assert.throws(()=>settle([{...home,base:-50}],abroad),/Unbalanced auction/);
+});
+
+test('a version that lacks power clears at the price limit, and the states that draw share what is missing', () => {
+  const abroad:Neighbour[]=[{agreed:4, price:80, cap:8, rise:0.5}];
+  const offers:Offer[]=[{base:-30,prices:[50],mw:[10]},{base:-10,prices:[],mw:[]},{base:0,prices:[60],mw:[5]}];
+  assert.throws(()=>settle(offers,abroad),/Unbalanced auction/,'the country as it is never lacks power');
+  const s=settle(offers,abroad,undefined,true);
+  assert.equal(s.price,3000);
+  assert.deepEqual(s.trade,[8]);
+  // 30 drawn, 13 to be had: 17 missing, two thirds of it in the first state.
+  assert.ok(Math.abs(s.sent[0]+26/3)<1e-9 && Math.abs(s.sent[1]+13/3)<1e-9 && s.sent[2]===5);
+  assert.ok(Math.abs(s.lacks.reduce((a,v)=>a+v,0)-17)<1e-9 && s.lacks[2]===0 && Math.abs(s.residual)<1e-9);
+  // Its stores give all they have first, and nothing changes in an hour with enough.
+  const b=store('battery',6,24,.88,24), kept=orders(b,outlook(18,0,()=>({price:100})),.25);
+  assert.ok(Math.abs(settle(offers,abroad,[kept,[],[]],true).lacks.reduce((a,v)=>a+v,0)-11)<1e-9);
+  assert.ok(Math.abs(b.discharge-6)<1e-9 && b.charge===0);
+  const enough:Offer[]=[{base:-15,prices:[0,80,120],mw:[5,10,5]}];
+  assert.deepEqual(settle(enough,abroad,undefined,true),settle(enough,abroad));
+});
+
+test('inventory sets bids, paid quantities update each fleet exactly once',()=>{
+  const b=store('battery',10,30,.88,10), h=store('pumped',10,60,.75,15);
+  const ahead=outlook(7,15,()=>({price:110}));
+  assert.equal(ahead.reduce((v,p)=>v+p.hours,0),24);
+  const bids=orders(b,ahead,.25);
+  assert.ok(new Set(bids.filter(x=>x.buy).map(o=>o.price)).size>=4);
+  const cap=store('added',10,40,.88,39.9);
+  const room=orders(cap,ahead,.25).filter(x=>x.buy).reduce((a,b)=>a+b.mw,0);
+  assert.ok(Math.abs(room-.1/(Math.sqrt(.88)*.25))<1e-7);
+  const load:Offer={base:4,prices:[],mw:[]};
+  const solved=settle([load],[],[bids]);
+  assert.ok(Math.abs(b.charge-4)<1e-6 && b.discharge===0);
+  assert.ok(Math.abs(solved.residual)<1e-8);
+  deliver(b,.25);
+  assert.ok(Math.abs(b.soc-10-Math.sqrt(.88))<1e-7);
+  assert.equal(h.soc,15);
+  const short=settle([{...load,base:-2}],[],[orders(b,ahead,.25)]);
+  assert.ok(short.price>solved.price);
+  assert.ok(Math.abs(b.discharge-2)<1e-7 && b.charge===0);
+  assert.throws(()=>deliver({...h,charge:1,discharge:1},.25));
+  assert.throws(()=>deliver({...h,discharge:11},.25));
+});
+
+test('future scarcity raises bids, future cheap energy lowers them',()=>{
+  const s=store('battery',1,4,.88,2);
+  const willing=(p:number)=>Math.max(...orders(s,outlook(3,0,()=>({price:p})),.25).filter(o=>o.buy).map(o=>o.price));
+  assert.ok(willing(200)>willing(50));
+  const curve=forecast([{base:-20,prices:[5,90,150],mw:[10,15,25]}],[],20);
+  assert.ok(curve.sell.every((v,i)=>v<=curve.price && (!i||v<=curve.sell[i-1])));
+  assert.ok(curve.buy.every((v,i)=>v>=curve.price && (!i||v>=curve.buy[i-1])));
 });
 
 test('a nought of the source is a gap, but a cable may stand still', () => {
@@ -426,21 +472,6 @@ test('a link takes power off the line that gets full, and no more than it is bui
   assert.ok(setLinks([-900, -100], [1000, 1000], felt, [2000])[0] < 0, 'it carries the other way too');
 });
 
-test('the neighbours of another version trade as they do today until its price moves', () => {
-  const offer = (mw: number, more = 0): Offer => ({ base: -50_000, prices: [10, 60, 90], mw: [mw, 20_000, 20_000 + more] });
-  const abroad: Neighbour[] = [
-    { agreed: -3000, price: 70, cap: 5000, rise: 0.002 },
-    { agreed: 1000, price: 95, cap: 2000, rise: 0.005 },
-  ];
-  const today = settle([offer(30_000)], abroad);
-  const same = settleVersion([offer(30_000)], abroad, today);
-  assert.ok(Math.abs(same.price - today.price) < 0.01);
-  same.trade.forEach((mw, i) => assert.ok(Math.abs(mw - abroad[i].agreed) < 5));
-  const windy = settleVersion([offer(45_000)], abroad, today);
-  assert.ok(windy.price < today.price);
-  assert.deepEqual(windy.trade.map((mw) => Math.round(mw)), [-5000, -2000], 'cheap power goes out, as much as the borders carry');
-  assert.ok(Math.abs(windy.sent[0] + windy.trade[0] + windy.trade[1]) < 5, 'and what is made is used');
-});
 
 test('a version changes one thing and leaves the country as it is', () => {
   const all = readVersions();
@@ -455,6 +486,27 @@ test('a version changes one thing and leaves the country as it is', () => {
   assert.equal(calm.built.solar, base.built.solar);
   assert.deepEqual(calm.scale, { coal: 0 });
   assert.equal('scale' in base, false, 'the country as it is keeps its version');
+});
+
+test('new four-hour batteries do not multiply existing storage or gift energy', () => {
+  const weights = allocation(['a','b','c'], {a:1,b:2,c:0}, 60000);
+  assert.deepEqual(weights, {a:20000,b:40000,c:0});
+  assert.throws(()=>allocation(['a','b'], {a:1}, 60000));
+  assert.throws(()=>allocation(['a'], {a:0}, 60000));
+  const s=store('added',weights.a,weights.a*4,.88);
+  assert.equal(s.soc,0);
+  assert.equal(s.energy,80000);
+  assert.throws(()=>store('battery',5,50,1.5));
+  assert.throws(()=>store('battery',5,50,.88,51));
+});
+
+test('AC loading uses absolute unrounded flow and excludes transformers and HVDC', () => {
+  const line = {...base.lines[0], transformer:false, hvdc:false, mva:100};
+  const lines=[line,line,{...line,hvdc:true},{...line,transformer:true},line];
+  const flow = Float64Array.of(70,-70.2,98,98,72);
+  assert.deepEqual(congested(flow,lines),[1,4]);
+  assert.deepEqual(congested(flow,lines,.5),[4]);
+  assert.throws(()=>congested(flow.slice(1),lines));
 });
 
 test('a wrong version is refused', () => {

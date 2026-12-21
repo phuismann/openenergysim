@@ -1,21 +1,7 @@
-/**
- * What crosses Germany's borders, and the price it is made at.
- *
- * What is traded with each neighbour is agreed on the exchange the day before, and published. It follows from the
- * weather and the plants of all of Europe, which this model does not have: worked out here it was further from what
- * happened than the day before was. So it is not simulated. It is taken as agreed, as the weather is taken from the
- * forecast, and the model's plants make the rest.
- *
- * On the exchange Germany is one zone. The engine trades between the states instead, each at a price of its own behind
- * the lines to the next: the north then sold to Denmark what it could not send south, in hours when Denmark sold to
- * Germany. So two steps stand in the place of the engine's:
- *
- * 1. The price. All plants, loads and stores of the country in one list, beside neighbours who trade what was agreed
- *    at their own price, and more or less of it as Germany's price moves away from theirs.
- * 2. The delivery. What was agreed crosses the borders, and the plants make the rest, the cheapest first.
- *
- * No line limits either step, as none does on the exchange. The engine moves power for the full lines after it.
- */
+/** German single-zone clearing. The two cases use the same price-responsive
+ * border curves. Accepted domestic injections and net imports must sum to zero
+ * before redispatch. Exchanges and energy use engine units throughout. */
+import { orders, award, type Order, type Period, type Unit } from './storage.ts';
 import type { Engine } from './engine.ts';
 import { BORDERS, type Hourly, type Measured } from './measured.ts';
 import { DAY, H, hourOf2025 } from './time.ts';
@@ -25,13 +11,11 @@ const LOWEST = -500;
 const HIGHEST = 3000;
 /** The engine spreads each block of an offer over this much, EUR/MWh, so that there is a price to find in it. */
 const BLOCK = 1;
-/** How far a neighbour's price moves when all of its border changes, as a share of its mean price of 2025: all of Europe stands behind it. */
-const DEPTH = 0.125;
+/** Assumption: a price move of one annual mean border price moves one border
+ * rating. Test half and double this depth when interpreting a short study. */
+export const DEPTH = 1;
 /** The share of a border that the control rooms may trade back for a full line. The operators did so with 5 TWh in 2025. */
 const FOR_LINES = 0.15;
-/** The same in the engine (`NEIGHBOUR_REDISPATCH`). */
-const FOR_LINES_THERE = 0.6;
-
 /** What a state takes or gives at each price: `base` under all of its blocks, and each block's MW more from its price on. */
 export interface Offer {
   base: number;
@@ -60,46 +44,39 @@ const gives = (o: Offer, price: number): number => {
   return mw;
 };
 
-/** What a neighbour sells at Germany's price: what was agreed at its own, and never more than its border carries or was agreed. */
-const sells = (n: Neighbour, price: number): number => Math.max(Math.min(-n.cap, n.agreed), Math.min(Math.max(n.cap, n.agreed), n.agreed + (price - n.price) / n.rise));
 
-/** Where what is sold meets what is bought: `left` rises with the price. */
-function meet(left: (price: number) => number): number {
-  if (left(HIGHEST) < 0) return HIGHEST;
-  let [lo, hi] = [LOWEST, HIGHEST];
-  for (let i = 0; i < 44; i++) {
-    const mid = (lo + hi) / 2;
-    if (left(mid) > 0) hi = mid;
-    else lo = mid;
+const clamp=(v:number,cap:number)=>Math.max(-cap,Math.min(cap,v));
+export const sells=(n:Neighbour,price:number)=>clamp(clamp(n.agreed,n.cap)+(price-n.price)/n.rise,n.cap);
+
+/** `mayRunShort`: another version of the country can lack plants for its load, which the country as it is never does.
+ * The price then stands at its limit, and the states that draw power share what is missing by how much they draw:
+ * each covers its part by balancing, or sheds load. Without it a short country is an error of the model. */
+export function settle(states:Offer[], neighbours:Neighbour[], storage:Order[][]=states.map(()=>[]), mayRunShort=false) {
+  const net=(i:number,p:number)=>gives(states[i],p)+storage[i].reduce((v,o)=>v+award(o,p),0);
+  const gap=(p:number)=>states.reduce((a,_,i)=>a+net(i,p),0)+neighbours.reduce((a,n)=>a+sells(n,p),0);
+  if(neighbours.some(n=>!(n.rise>0) || !(n.cap>=0) || ![n.price,n.agreed,n.cap,n.rise].every(Number.isFinite)))
+    throw Error('Invalid border curve');
+  let lo=LOWEST, hi=HIGHEST;
+  const missing=Math.max(0,-gap(hi)), short=missing>1e-7;
+  if(gap(lo)>1e-7 || (short && !mayRunShort)) throw Error('Unbalanced auction at price limit: '+gap(lo)+' / '+gap(hi));
+  if(short) lo=hi;
+  for(let i=0;i<50;i++){
+    const p=(lo+hi)/2;
+    if(gap(p)>0) hi=p; else lo=p;
   }
-  return (lo + hi) / 2;
-}
-
-/** The exchange's price for an hour, and MW each state sends out when what was agreed is delivered. */
-export function settle(states: Offer[], neighbours: Neighbour[]): HourPrices & { sent: number[] } {
-  const home = (price: number) => states.reduce((a, s) => a + gives(s, price), 0);
-  const price = meet((p) => home(p) + neighbours.reduce((a, n) => a + sells(n, p), 0));
-  const agreed = neighbours.reduce((a, n) => a + n.agreed, 0);
-  const last = meet((p) => home(p) + agreed);
-  return { price, last, sent: states.map((s) => gives(s, last)) };
-}
-
-/** Two prices of an hour in the country as it is: the exchange's, and the one at which its own plants deliver what was agreed, EUR/MWh. */
-export interface HourPrices {
-  price: number;
-  last: number;
-}
-
-/**
- * The same for another version of the country, whose plants or stores differ: nobody agreed any trade with that one.
- * Its neighbours trade as they did with the country as it is (`today`), and more or less as its price moves away from
- * today's. Without a change that is today's trade.
- */
-export function settleVersion(states: Offer[], neighbours: Neighbour[], today: HourPrices): HourPrices & { sent: number[]; trade: number[] } {
-  const home = (price: number) => states.reduce((a, s) => a + gives(s, price), 0);
-  const trade = (price: number) => neighbours.map((n) => sells({ ...n, price: today.last }, price));
-  const last = meet((p) => home(p) + trade(p).reduce((a, mw) => a + mw, 0));
-  return { price: Math.max(LOWEST, today.price + last - today.last), last, sent: states.map((s) => gives(s, last)), trade: trade(last) };
+  const price=(lo+hi)/2, sent=states.map((_,i)=>net(i,price)), trade=neighbours.map(n=>sells(n,price));
+  const drawn=sent.reduce((a,mw)=>a+Math.max(0,-mw),0);
+  const lacks=sent.map(mw=>short && drawn>0?Math.min(1,missing/drawn)*Math.max(0,-mw):0);
+  lacks.forEach((mw,i)=>{sent[i]+=mw;});
+  const residual=[...sent,...trade].reduce((a,v)=>a+v,0);
+  if(!Number.isFinite(residual) || Math.abs(residual)>1e-7) throw Error('Market imbalance '+residual);
+  for(const list of storage) for(const o of list) o.unit.charge=o.unit.discharge=0;
+  for(const list of storage) for(const o of list) {
+    const mw=award(o,price);
+    if(o.buy)o.unit.charge-=mw;
+    else o.unit.discharge+=mw;
+  }
+  return {price,sent,trade,residual,lacks};
 }
 
 /** MW into Germany from each of the engine's markets, by the hour of its year; NaN where nothing is known. */
@@ -132,14 +109,61 @@ export function lastKnown(s: Hourly, at: number): number {
   return 0;
 }
 
-/**
- * From now on this country trades as agreed. In hours for which nothing is known the engine's own auction stands:
- * that is how the country lives through the months before the days that are shown.
- *
- * `prices`: the prices of each of the engine's hours. A run of the country as it is writes them down (`keep`); a run of another
- * version of it reads them, and trades by `settleVersion`.
- */
-export function tradeAsAgreed(co: Engine, scale: number, agreed: Agreed, prices: Map<number, HourPrices> = new Map(), keep = true): void {
+
+/** A rolling 24-hour price outlook, starting after the delivery quarter.
+ * Hourly inputs are kept as multi-quarter periods for efficient optimisation. */
+export function outlook(hour:number, minute:number, price:(h:number)=>Omit<Period,'hours'>):Period[] {
+  const out:Period[]=[];
+  let left=1440, at=hour*60+minute+15;
+  while(left>0){
+    const length=Math.min(left,60-at%60);
+    out.push({...price(Math.floor(at/60)),hours:length/60});
+    left-=length; at+=length;
+  }
+  return out;
+}
+
+/** Estimate the next day's residual supply curves using the same generating
+ * fleet, weather and border constraints as delivery. Forecast volumes never
+ * enter the physical ledger. Each of 24 tranches represents an equal share of fleet power. */
+export function forecast(states:Offer[],neighbours:Neighbour[],power:number) {
+  const events=new Map<number,number>();
+  const add=(price:number,slope:number)=>events.set(price,(events.get(price)??0)+slope);
+  let balance=0;
+  for(const s of states){
+    balance+=s.base;
+    for(let i=0;i<s.prices.length;i++){
+      add(s.prices[i]-.5,s.mw[i]);add(s.prices[i]+.5,-s.mw[i]);
+    }
+  }
+  for(const n of neighbours){
+    const origin=clamp(n.agreed,n.cap);
+    balance-=n.cap;
+    add(n.price+(-n.cap-origin)*n.rise,1/n.rise);
+    add(n.price+(n.cap-origin)*n.rise,-1/n.rise);
+  }
+  let rate=0,prev=0;
+  const stack=[...events].sort((a,b)=>a[0]-b[0]).map(([p,increment])=>{
+    balance+=rate*(p-prev);
+    prev=p;rate+=increment;
+    return {p,balance,rate};
+  });
+  const price=(q:number)=>{
+    let lo=0,hi=stack.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>1;
+      if(stack[mid].balance>q)hi=mid;else lo=mid+1;
+    }
+    if(!lo)return LOWEST;
+    if(lo===stack.length)return HIGHEST;
+    const a=stack[lo-1];
+    return Math.max(LOWEST,Math.min(HIGHEST,a.p+(q-a.balance)/a.rate));
+  };
+  const volumes=Array.from({length:24},(_,i)=>power*(i+.5)/24);
+  return {price:price(0),buy:volumes.map(q=>price(q)),sell:volumes.map(q=>price(-q))};
+}
+
+export function nationalMarket(co:Engine,scale:number,agreed:Agreed,hub:(hour:number)=>number,depth=DEPTH,mayRunShort=false):void {
   const market = co.market;
   const { net, neighbourDefs: abroad, branches } = market;
   const states: number = market.regionCount;
@@ -151,21 +175,41 @@ export function tradeAsAgreed(co: Engine, scale: number, agreed: Agreed, prices:
   });
   // Inside the country no line limits what is sold, so none limits what a state in need draws from the others either.
   for (const b of branches) if (b.a < states && b.b < states) b.capMW *= 10;
-  const auction = net.clear.bind(net);
-  net.clear = (bids: Engine[], ...rest: unknown[]) => {
-    const hour = Math.floor(co.clock / 60);
-    const mw = abroad.map((n: Engine) => (agreed.get(n.id)?.[hour] ?? NaN) * scale) as number[];
-    if (mw.some((v) => !Number.isFinite(v)) || bids.slice(0, states).some((b) => !b.curve)) return auction(bids, ...rest);
-    const neighbours = abroad.map((n: Engine, i: number): Neighbour => ({
-      agreed: cables[i].length ? Math.max(-cap[i], Math.min(cap[i], mw[i])) : mw[i],
-      price: bids[states + i].price,
-      cap: cap[i],
-      rise: (DEPTH * n.basePrice) / cap[i],
-    })) as Neighbour[];
-    const offers = bids.slice(0, states).map((b) => b.curve);
-    const today = keep ? undefined : prices.get(hour);
-    const { price, last, sent, trade } = today ? settleVersion(offers, neighbours, today) : { ...settle(offers, neighbours), trade: neighbours.map((n) => n.agreed) };
-    if (keep) prices.set(hour, { price, last });
+
+  let latest:Neighbour[]=[];
+  let at=-1;
+  const forecasts=new Map<number,ReturnType<typeof forecast>>();
+  net.clear=(bids:Engine[])=>{
+    const hour=Math.floor(co.clock/60);
+    const abroadAt=(h:number):Neighbour[]=>abroad.map((n:Engine,i:number)=>{
+      const scheduled=agreed.get(n.id)?.[h];
+      const known=scheduled!==undefined && Number.isFinite(scheduled);
+      return {agreed:known?scheduled!*scale:0, price:known?hub(h):market.neighbourPrice(n,h*60),
+              cap:cap[i],rise:depth*n.basePrice/Math.max(1e-6,cap[i])};
+    });
+    const neighbours=abroadAt(hour);
+    // Refresh once per hour, then re-optimise from each realised inventory.
+    if(hour!==at){
+      at=hour;
+      forecasts.clear();
+      const power=co.regions.reduce((a:number,r:Engine)=>a+r.engine.storage.reduce((v:number,s:Unit)=>v+s.power,0),0);
+      for(let h=hour;h<=hour+24;h++){
+        const slot=h>=8760?h-24:h;
+        const future=co.regions.map(({engine}:Engine)=>engine.offer(slot*60+15,15));
+        forecasts.set(h,forecast(future,abroadAt(slot),power));
+      }
+    }
+    const ahead=outlook(hour,co.clock%60,h=>forecasts.get(h)!);
+    const storage:Order[][]=co.regions.map(({engine}:Engine)=>engine.storage.flatMap((s:Unit)=>{
+      s.charge=s.discharge=0;
+      return orders(s,ahead,0.25);
+    }));
+    const offers=bids.slice(0,states).map(b=>b.curve);
+    const {price,sent,trade,residual,lacks}=settle(offers,neighbours,storage,mayRunShort);
+    latest=neighbours;
+    co.clearing={price,residual,trade,cap,awards:sent.map((mw,i)=>mw-lacks[i]-gives(offers[i],price))};
+    // An old redispatch may be infeasible after a new award.
+    co.planTick=0;
     const flow = new Float64Array(branches.length);
     cables.forEach((own: { k: number; cap: number; way: number }[], i: number) => own.forEach((b) => (flow[b.k] = (b.way * trade[i] * b.cap) / cap[i])));
     return {
@@ -180,9 +224,15 @@ export function tradeAsAgreed(co: Engine, scale: number, agreed: Agreed, prices:
   };
   const control = co.redispatcher;
   const plan = control.plan.bind(control);
-  const ids = new Set(abroad.map((n: Engine) => n.id));
-  control.plan = (levers: Engine[], ...rest: unknown[]) => {
-    for (const l of levers) if (ids.has(l.key)) [l.up, l.down] = [l.up, l.down].map((v: number) => (v * FOR_LINES) / FOR_LINES_THERE);
-    return plan(levers, ...rest);
+  const ids=new Map<string,number>(abroad.map((n:Engine,i:number)=>[n.id,i]));
+  control.plan=(levers:Engine[],...rest:unknown[])=>{
+    for(const l of levers){
+      const i=ids.get(l.key);
+      if(i===undefined)continue;
+      const n=latest[i], mw=co.clearing.trade[i];
+      l.up=Math.max(0,Math.min(FOR_LINES*n.cap,n.cap-mw));
+      l.down=Math.max(0,Math.min(FOR_LINES*n.cap,n.cap+mw));
+    }
+    return plan(levers,...rest);
   };
 }

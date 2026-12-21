@@ -40,10 +40,9 @@ export function dayPrices(price: (hour: number) => number, hour: number): { chea
 }
 
 /**
- * Pumped storage and batteries by the prices of their own day, and what biogas plants can put off with them. The engine
- * has two prices for a whole year: in a dear week its stores never filled, in a cheap one they never ran.
+ * Keep the pre-existing biogas price floor independent of the storage optimiser.
  */
-export function storesByDay(co: Engine, zones: { series: (zone: string) => ArrayLike<number> }): void {
+export function biogasByDay(co: Engine, zones: { series: (zone: string) => ArrayLike<number> }): void {
   const all = LIKE.map((z) => zones.series(z));
   const mean = (h: number) => all.reduce((a, s) => a + s[Math.max(0, Math.min(s.length - 1, h))], 0) / all.length;
   const step = co.step.bind(co);
@@ -51,10 +50,8 @@ export function storesByDay(co: Engine, zones: { series: (zone: string) => Array
   co.step = (minutes: number) => {
     const hour = Math.floor(co.clock / 60);
     if (hour !== last) {
-      const { cheap, dear } = dayPrices(mean, (last = hour));
+      const { dear } = dayPrices(mean, (last = hour));
       for (const { engine } of co.regions) {
-        engine.cheap = cheap;
-        engine.dear = dear;
         for (const f of engine.units.firm) if (f.floor !== undefined) f.floor = dear;
       }
     }

@@ -140,25 +140,26 @@ with its reason.
    at any price), and the supply the engine has no source for, about 5 GW.
 5. Set three values on the days before the first hour shown: a factor for the wind and one for the sun on up to a
    week, and a gas price on the last day. The hours shown are never used for it.
-6. Take the trade with each neighbour as it was agreed on the exchange the day before (`src/trade.ts`). The model works
-   out the price and what Germany's plants make with it. An hour not agreed yet repeats the day before.
+6. Clear one German price for generation, battery and pumped-hydro orders and bounded imports every
+   quarter-hour (`src/trade.ts`). Each storage fleet bids the opportunity cost of energy over a rolling day
+   (`src/storage.ts`). The accepted volumes change its own inventory at delivery.
 7. Simulate yesterday to tomorrow in steps of 15 minutes and write the hours.
-8. Write down what was done for full lines (`src/relief.ts`). Every second hour the engine compares the market's plan
+8. Write down what was done for full lines (`src/relief.ts`). Every quarter-hour the engine compares the market's plan
    with the lines. Where one would be over 70 % of its rating, it curtails wind and sun before it or lets a plant make
    less, and another place makes more.
 9. Put each finished day together (`src/days.ts`): what was measured, and what the model had made of it. That is the
    record of how well it does, day after day.
-10. Once an hour, run each version of Germany on the same inputs (`src/versions.ts`). Its neighbours trade as they do
-    today, and more or less as its price moves away from today's (`src/trade.ts`). New direct current lines are set so
+10. Once an hour, run each version of Germany on the same inputs (`src/versions.ts`). All cases use the same cross-border
+    supply curves. New direct current lines are set so
     that the other lines stay clear of their limits (`src/links.ts`).
 
 The weather of past hours is the newest forecast run that covers them, not a measurement.
 
 ## What it is not
 
-- **Not a forecast of the trade.** What crosses the borders follows from the weather and the plants of all of Europe,
-  which are not in it. Worked out by the model it was 1.1 GW off at each border in 2025, "the same as yesterday" 0.8 GW.
-  So it is taken as agreed. The neighbours' prices are taken from the exchange too. Germany's price is the model's own.
+- **Trade is an approximation.** Each border responds to price around its agreed schedule, limited by
+  its model rating. European supply and flow-based market coupling are simplified. Forecast hours repeat
+  the previous day’s reference inputs when needed. See [market assumptions](docs/battery-study.md).
 - **Not every unit by itself.** The engine runs 16 state fleets on the real 220/380 kV grid. A
   corrected plant moves its state's fleet of that fuel.
 - **Not a measurement of single lines.** How full a line is comes from the model's load flow alone: measured

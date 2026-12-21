@@ -6,11 +6,12 @@ import { LINES_EVERY } from './lines.ts';
 import { steerLinks } from './links.ts';
 import { CACHE, readJson, writeWhole } from './net.ts';
 import { BORDERS, type Hourly, type Measured } from './measured.ts';
-import { spreadPlants, storesByDay } from './plants.ts';
+import { spreadPlants, biogasByDay } from './plants.ts';
 import { DAY, H, hourOf2025, iso, YEAR_START } from './time.ts';
 import type { Ready } from './ready.ts';
 import { ReliefWatch } from './relief.ts';
-import { agreedTrade, lastKnown, tradeAsAgreed, type Agreed, type HourPrices } from './trade.ts';
+import { agreedTrade, lastKnown, nationalMarket, DEPTH, type Agreed } from './trade.ts';
+import { attachStorage } from './storage.ts';
 import { SOURCES, type Dataset, type District, type Line, type SeriesKey, type SkyFrames, type Source } from './types.ts';
 import { Sky, type ForecastRun, type WindConfig } from './weather.ts';
 
@@ -49,9 +50,10 @@ export class Bench {
   private panels: { state: Engine; roofs: number; parks: { unit: number[]; mw: number }[] }[] = [];
   private sunFactor = 1;
   private agreed: Agreed = new Map();
-  /** the prices of the country as it is, by the engine's hour; another version of it trades by them */
-  private prices = new Map<number, HourPrices>();
+  borderDepth = DEPTH;
+  /** another version of the country is on the bench: it may lack power (`settle` in trade.ts) */
   private version = false;
+  private hub = (_h:number):number=>{throw Error('Call setMarkets before running the grid')};
   private luxembourg: Hourly = new Map();
 
   private constructor(E: Engine) {
@@ -69,7 +71,7 @@ export class Bench {
     return new Bench(await loadEngine());
   }
 
-  /** `version`: another version of the country, beside the one that ran before it. */
+  /** All versions use the same national auction, independent of run order. `version`: another one than the country as it is. */
   use(d: Dataset, base: Dataset, ready: Ready | null, version = false): { notSimulated: string[] } {
     this.version = version;
     const done = putDataset(this.E, d, base, ready);
@@ -99,8 +101,18 @@ export class Bench {
 
   /** The neighbours' real day-ahead prices, and what was agreed to trade with them. An hour not known yet repeats the day before. */
   setMarkets(m: Measured, shift: number, from: number, to: number): void {
-    this.agreed = agreedTrade(this.E, m, shift, from, to);
+    this.agreed = agreedTrade(this.E, m, shift, from, to + DAY);
     this.luxembourg = m.luxembourg;
+    const series=m.prices['DE-LU'];
+    const known=[...(series??new Map<number,number>())].sort((a,b)=>a[0]-b[0]);
+    const reference: Float64Array=known.length?this.E.campaignHoursOf(known.map(([h])=>h-shift),known.map(([,p])=>p)):new Float64Array(8760).fill(NaN);
+    // Keep the 24-hour continuation estimate on the same information set.
+    const mean=(h:number)=>['NL','BE','FR','AT','CZ','PL','DK1'].reduce((a,z)=>a+this.dap.series(z)[h],0)/7;
+    for(let i=24;i<reference.length;i++) if(!Number.isFinite(reference[i])) reference[i]=reference[i-24];
+    this.hub=h=>{
+      const i=Math.max(0,h>=reference.length?reference.length-24+(h-reference.length)%24:h);
+      return Number.isFinite(reference[i])?reference[i]:mean(i);
+    };
     for (const z of this.dap.zones as string[]) {
       const s = this.dap.series(z);
       s.set(this.priceBase.get(z)!);
@@ -110,7 +122,7 @@ export class Bench {
       const hs = [...real.keys()].sort((a, b) => a - b);
       const laid = this.E.campaignHoursOf(hs.map((h) => h - shift), hs.map((h) => real.get(h)!));
       const a = Math.max(24, Math.floor(hourOf2025(from, shift)));
-      const b = Math.min(s.length, Math.ceil(hourOf2025(to, shift)) + 2);
+      const b = Math.min(s.length, Math.ceil(hourOf2025(to + DAY, shift)) + 2);
       for (let h = a; h < b; h++) s[h] = Number.isFinite(laid[h]) ? laid[h] : s[h - 24];
     }
   }
@@ -120,11 +132,14 @@ export class Bench {
   }
 
   private open(json: string | null): Engine {
-    const co = json === null ? this.E.foundCampaign(this.E.GERMANY) : this.E.campaignOf(this.E.GERMANY, JSON.parse(json));
+    const saved=json===null?null:JSON.parse(json);
+    const options={ couplingMinutes:15 };
+    const co = saved === null ? this.E.foundCampaign(this.E.GERMANY,options) : this.E.campaignOf(this.E.GERMANY,saved,options);
     if (!co) throw new Error('the kept state does not open');
     spreadPlants(co);
-    storesByDay(co, this.dap);
-    tradeAsAgreed(co, this.E.NATIONAL_SCALE, this.agreed, this.prices, !this.version);
+    biogasByDay(co, this.dap);
+    attachStorage(co,this.E.MODELS_2025,saved);
+    nationalMarket(co,this.E.NATIONAL_SCALE,this.agreed,this.hub,this.borderDepth,this.version);
     steerLinks(co);
     return co;
   }
@@ -162,9 +177,16 @@ export class Bench {
   }
 
   /** Run from a state to `to`, keeping the hours from `from` on, at real scale. `watch`: write down what is done for the lines too. */
-  run(state: string, shift: number, from: number, to: number, watch?: { lines: Line[]; districts: District[] }): Simulated {
+  run(state: string, shift: number, from: number, to: number, watch?: {
+    lines: Line[]; districts: District[];
+    /** Optional changes local to this campaign, before warm-up and the first market offer. */
+    prepare?: (co: Engine, real: number) => void;
+    /** Observe the dispatched state after each quarter, including warm-up. */
+    afterStep?: (co: Engine, real: number, hour: number) => void;
+  }): Simulated {
     const co = this.open(state);
     const real = 1 / this.E.NATIONAL_SCALE;
+    watch?.prepare?.(co, real);
     const relief = watch ? new ReliefWatch(co, real, watch.lines, watch.districts, this.E.vreOf) : null;
     const acc = new Map<number, { n: number; v: Record<string, number> }>();
     const end = this.minute(to, shift);
@@ -174,6 +196,7 @@ export class Bench {
       co.step(15);
       const mid = YEAR_START + (co.clock - 7.5 - this.E.UTC_LAG_MIN) * 60 + shift;
       const hour = Math.floor(mid / H) * H;
+      watch?.afterStep?.(co, real, (hour - from) / H);
       if (hour < from || hour >= to) continue;
       relief?.step((hour - from) / H);
       const frame = (hour - from) / H / LINES_EVERY;

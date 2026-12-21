@@ -1,12 +1,16 @@
 /** Powerstate's national engine, as engine/build.mjs bundles it, with this project's dataset put into it. */
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Ready } from './ready.ts';
 import type { Dataset } from './types.ts';
 
-export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const DIST = join(ROOT, 'engine', 'dist');
+const CHECKOUT = join(dirname(fileURLToPath(import.meta.url)), '..');
+// The offline study can replay the archived inputs with the current source
+// and locally built engine. Never redirect the publisher or executable code.
+export const ROOT = process.argv.includes('--frozen-r5') && process.env.GRID_STUDY_SNAPSHOT
+  ? resolve(process.env.GRID_STUDY_SNAPSHOT) : CHECKOUT;
+const DIST = join(CHECKOUT, 'engine', 'dist');
 
 // The bundle carries no types: what is used of it is named where it is used.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -41,7 +45,7 @@ export const MODEL_KINDS: Record<string, string[]> = {
 };
 const STORES = ['pumped', 'battery'];
 /** Raise it when `putDataset`, trade.ts or plants.ts change how the country runs: kept states and tunings of before are then left. */
-export const RULES = 5;
+export const RULES = 6;
 /** The engine's own share of each kind that runs at any price (`MUST_RUN_2025`), and the bid it holds such plant at. */
 const HELD = { lignite: 0.22, coal: 0.1, gas: 0.15 };
 const ANY_PRICE = -50;
@@ -153,11 +157,10 @@ export function putDataset(E: Engine, d: Dataset, base: Dataset, ready: Ready | 
   const all = pumped();
   for (const m of models) {
     const mw = pumped(m.id);
-    if (mw > 0) {
-      const [mwh, power, back] = m.store;
-      const more = ((PUMPED_MWH * mw) / all) * E.NATIONAL_SCALE;
-      m.store = [mwh + more, power + mw * E.NATIONAL_SCALE, (mwh * back + more * PUMPED_BACK) / (mwh + more)];
-    }
+    const hydro = mw > 0 ? (PUMPED_MWH * mw / all) * E.NATIONAL_SCALE : 0;
+    m.fleets = { battery: [...m.store], pumped: [hydro, mw * E.NATIONAL_SCALE, PUMPED_BACK] };
+    // Only the capacity envelope is needed to read the engine's legacy save field.
+    m.store = [m.store[0] + hydro, m.store[1] + mw * E.NATIONAL_SCALE, m.store[2]];
     // As a kind without a floor under its bid, which the engine gives biomass.
     split(m, 'biomass', BIOMASS.steady, BIOMASS.later, 'waste');
   }

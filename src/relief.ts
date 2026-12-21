@@ -1,6 +1,6 @@
 /**
  * What the model does so that no line is too full: the wind and sun it holds back, the plants that
- * make more or less instead, and the lines it does this for. The engine plans this every second hour
+ * make more or less instead, and the lines it does this for. The national model replans every quarter
  * (`Redispatcher.plan`); here a run listens to its plans and writes them down by district.
  *
  * All of it is simulated. The operators publish their own measures by plant and by day, not by hour.
@@ -9,7 +9,7 @@ import type { Engine } from './engine.ts';
 import { BORDERS } from './measured.ts';
 import type { District, Line, Relief, ReliefPlan } from './types.ts';
 
-/** Hours one plan holds for: the engine's `PLAN_EVERY`. */
+/** Snapshot interval. Each plan is sampled from the last quarter of its labelled hour. */
 export const PLANS_EVERY = 2;
 /** MW under which a change is not worth a line in the file. */
 const LEAST = 5;

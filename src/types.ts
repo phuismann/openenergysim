@@ -303,7 +303,14 @@ export interface OutlinesFile {
   data: string;
 }
 
+export interface StorageTrace {
+  mw:number; mwh:number; initial:number;
+  charge:number[]; discharge:number[]; stored:number[];
+}
 export interface RunFile {
+  /** Optional for older runs. Simulated state dispatch by technology. */
+  rules?:number;
+  storage?:{id:string; battery:StorageTrace; pumped:StorageTrace}[];
   contract: 1;
   kind: 'run';
   generatedAt: string;

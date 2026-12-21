@@ -10,10 +10,14 @@ New fields may be added without raising it.
 - `series`: `load, wind, solar, lignite, coal, gas, biomass, hydro, net, price`, each with `model`,
   `measured` (null where not known yet) and `score` over the hours both hold. MW; `price` in EUR/MWh;
   `net` is net imports, so exports are negative.
-- `borders`: the same by neighbour, MW into Germany. `model` is what was agreed on the exchange the day before, less or
-  more what the model trades back for a full line: it is not worked out by the model, and neither is most of `net`.
-  Until the next day's trade is published, in the evening before it, its hours repeat the day before. Where the source has
-  no trade for a border (Switzerland, for days on end) `measured` is the power that flowed over it, as in `net`.
+- `borders` contains MW into Germany. For `rules >= 6`, scheduled trade anchors a capacity-limited offer at the
+  German reference price. Both cases clear imports, exports and domestic offers at one price per quarter.
+  The reported border flows include grid redispatch. National net imports also include residual balancing and
+  the Luxembourg adjustment. Missing future schedules repeat the preceding day where available.
+- `storage` is optional in contract 1. Each row has a state `id` and separate `battery` and `pumped` traces.
+  `mw` and `mwh` are installed power and energy, `initial` is MWh before warm-up. `charge` and `discharge`
+  are gross hourly mean grid MW. `stored` holds MWh at each hour boundary, including the final one.
+  All values are simulated. Older runs without these fields cannot supply this breakdown.
 - `states`: MW each state sends out (`net`), needs (`load`, without the losses of the grid) and makes of each source
   (`made`), simulated only. `installed` is the MW of each source that stands there, the farms at sea with the state
   they feed. A plant's share of its state's `made` is an estimate, and a page must call it one.
@@ -27,7 +31,7 @@ New fields may be added without raising it.
     sun held back there, and percent of what they could make. The model limits each quarter-hour cut to the district's
     available output and shares any remainder within its state. MW are hourly averages and sum to the model's total cut.
     Percentages use the full hour's potential, including quarters without cuts. Both values can be fractional.
-  - `plans`: one every `everyHours`, the first for the run's first hour. `lines` are those that would be over `secure`
+  - `plans`: one every `everyHours`, sampled in the last quarter of that hour. `lines` are those that would be over `secure`
     without the plan, how full they would be, and who takes most off them. `swaps` says who makes less and who makes
     as many MW more in its place: `held` (wind and sun), `plants` or `border` (trade with a neighbour). `moved` and
     `borders` are the sums by place and by neighbour.
