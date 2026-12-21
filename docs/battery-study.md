@@ -1,6 +1,6 @@
 # Storage and cross-border clearing
 
-Rules 6 apply in the regular Germany model and in the paired battery study. The grid, load, plant, weather and dispatch engine are the national model’s own. The study adds 60 GW and 240 GWh at 88% round-trip efficiency, split by state shares of installed wind. The scale comes from the [Fraunhofer IEE study for BSW-Solar, pp. 6 and 15](https://www.solarwirtschaft.de/wp-content/uploads/2026/09/20260914_FraunhoferIEE_BSW-Studie_Final.pdf). Geography, fees, trading rules and December results are model assumptions or outputs.
+These rules apply to both cases of the paired battery study. The regular Germany model shares its auction and its storage, but takes the trade of the country as it is as agreed (rules 7, `src/trade.ts`). The grid, load, plant, weather and dispatch engine are the national model’s own. The study adds 60 GW and 240 GWh at 88% round-trip efficiency, split by state shares of installed wind. The scale comes from the [Fraunhofer IEE study for BSW-Solar, pp. 6 and 15](https://www.solarwirtschaft.de/wp-content/uploads/2026/09/20260914_FraunhoferIEE_BSW-Studie_Final.pdf). Geography, fees, trading rules and December results are model assumptions or outputs.
 
 ## Market
 

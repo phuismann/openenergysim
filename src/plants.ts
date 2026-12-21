@@ -9,14 +9,18 @@ import type { Engine } from './engine.ts';
  * a MWh than the mean, the oldest about as much more. With one mean for all, every one of them started in the same hour.
  */
 const SPREAD = 0.2;
-const PARTS = [-1, -0.5, 0, 0.5, 1];
+export const PARTS = [-1, -0.5, 0, 0.5, 1];
+/** Where the price from which a kind of plant runs is read from the week (`paysFrom`), its cheapest and dearest are this share off it. */
+export const WIDE = 0.35;
 const ALIKE = new Set(['lignite', 'coal', 'gas']);
 
-export function spreadPlants(co: Engine): void {
+/** `pays`: EUR/MWh from which a kind ran lately, by kind; the others cost what their fuel does. */
+export function spreadPlants(co: Engine, pays: Record<string, number | null> = {}): void {
   for (const { engine } of co.regions) {
     engine.units.firm = engine.units.firm.flatMap((f: Engine) => {
       if (f.fixedCost !== null || !ALIKE.has(engine.spec.firm[f.id][3])) return [f];
-      return PARTS.map((x) => ({ ...f, def: { ...f.def, eff: f.def.eff / (1 + x * SPREAD) }, avail: f.avail / PARTS.length, mustRun: (f.mustRun ?? 0) / PARTS.length }));
+      const from = pays[engine.spec.firm[f.id][3]] ?? null;
+      return PARTS.map((x) => ({ ...f, ...(from === null ? { def: { ...f.def, eff: f.def.eff / (1 + x * SPREAD) } } : { fixedCost: from * (1 + x * WIDE) }), avail: f.avail / PARTS.length, mustRun: (f.mustRun ?? 0) / PARTS.length }));
     });
   }
 }

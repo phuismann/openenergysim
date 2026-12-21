@@ -45,7 +45,7 @@ export const MODEL_KINDS: Record<string, string[]> = {
 };
 const STORES = ['pumped', 'battery'];
 /** Raise it when `putDataset`, trade.ts or plants.ts change how the country runs: kept states and tunings of before are then left. */
-export const RULES = 6;
+export const RULES = 7;
 /** The engine's own share of each kind that runs at any price (`MUST_RUN_2025`), and the bid it holds such plant at. */
 const HELD = { lignite: 0.22, coal: 0.1, gas: 0.15 };
 const ANY_PRICE = -50;
@@ -56,6 +56,11 @@ const PUBLIC_SUN = 0.784;
 /** MWh that the country's pumped storage holds: what it filled and emptied in a usual week of 2025. And what comes back of it: 8.7 of 11.6 TWh. */
 const PUMPED_MWH = 40_000;
 const PUMPED_BACK = 0.75;
+/**
+ * MW: the most that gas plants made in an hour since the winter of 2022/23, on 7 December 2026 (Energy-Charts). In a
+ * version with less coal those run that stand still today, which the most of the last week does not count.
+ */
+const GAS_MOST = 20_574;
 export const isSimulated = (fuel: string, state: string): boolean => !!state && (fuel in MODEL_KINDS || STORES.includes(fuel));
 
 /** Part of a state's plants of one kind runs at any price, the other as its cost says: how much of them each is. */
@@ -80,7 +85,7 @@ function split(m: Engine, kind: string, runs: number, rest: number, as: string):
  * Each state's load keeps its size beside the others', and all of them together follow the
  * country's measured load of 2025 (`loadshape.ts`).
  *
- * `ready` then sets lignite, hard coal and gas to what each could make lately, and to what each
+ * `ready` then sets lignite, hard coal, gas and hydro to what each could make lately, and to what each
  * made at any price; and the plants that burn waste to all the supply the engine has no source for.
  */
 export function putDataset(E: Engine, d: Dataset, base: Dataset, ready: Ready | null = null): { notSimulated: string[] } {
@@ -105,7 +110,9 @@ export function putDataset(E: Engine, d: Dataset, base: Dataset, ready: Ready | 
     for (const m of models) m[key] = m[key].map((v: number, i: number) => (v * mw[i] * E.NATIONAL_SCALE) / was[i]);
   }
   if (ready) {
-    for (const fuel of ['lignite', 'coal', 'gas'] as const) bring(fuel, ready[fuel]);
+    const lessCoal = (d.scale?.lignite ?? 1) < 1 || (d.scale?.coal ?? 1) < 1;
+    const made = { ...ready, gas: lessCoal ? Math.max(ready.gas, GAS_MOST) : ready.gas };
+    for (const fuel of ['lignite', 'coal', 'gas', 'hydro'] as const) bring(fuel, made[fuel]);
     bring('waste', ready.rest);
     // Gas plant whose heat is wanted, and coal blocks that do not stop for a cheap night, bid under every
     // price. The engine holds a share of them down the same way, so only what that leaves open is set apart.

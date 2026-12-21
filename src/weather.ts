@@ -4,7 +4,9 @@
  *
  * A station's wind is given at 10 m; the engine reads ERA5's wind at 100 m. Each station gets
  * a map from one to the other by quantiles (src/calibrate.ts, config/wind.json); one without a
- * record of its own takes the map of all of them together.
+ * record of its own takes the map of all of them together. By day the air mixes and the wind at 10 m
+ * comes near the one at 100 m, by night it falls asleep under it: `daily` is what the map misses of that,
+ * a third at a sheltered place in the south, next to nothing at sea.
  */
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,11 +30,22 @@ export interface PlacedStation {
   id: string;
   lon: number;
   lat: number;
+  /** m/s: its mean wind at 10 m in a usual year, which says how open the place is */
+  mean: number;
   wind?: WindMap;
+}
+/** What the 100 m wind is of the mapped one, by how open the place is, month (12), every second hour UTC (12) and speed. */
+export interface DailyWind {
+  /** m/s of a place's mean wind at 10 m that the tables stand at, ascending */
+  means: number[];
+  /** m/s of the mapped wind that the factors stand at, ascending */
+  speeds: number[];
+  factor: number[][][][];
 }
 export interface WindConfig {
   stations: PlacedStation[];
   pooled: WindMap;
+  daily: DailyWind;
 }
 
 const FIELDS = ['temp', 'ff', 'dd', 'cloud', 'sun', 'rain'] as const;
@@ -70,7 +83,7 @@ async function issuesAt(station: string): Promise<string[]> {
   return [...new Set([...strFromU8(page ?? new Uint8Array()).matchAll(/MOSMIX_L_(\d{10})_/g)].map((m) => m[1]))].sort();
 }
 
-async function fetchRun(cfg: WindConfig, issue: string): Promise<void> {
+async function fetchRun(cfg: Pick<WindConfig, 'stations'>, issue: string): Promise<void> {
   const file = join(DIR, `${issue}.json`);
   if (existsSync(file)) return;
   const got: { from: number; run: StationRun }[] = [];
@@ -102,7 +115,7 @@ async function fetchRun(cfg: WindConfig, issue: string): Promise<void> {
  * Fetch what is new (the runs of 03 and 15 UTC, the oldest there and the newest) and return every
  * run that covers an hour from `from` on, oldest first. With `offline`, what is kept.
  */
-export async function forecastRuns(cfg: WindConfig, from: number, offline = false): Promise<ForecastRun[]> {
+export async function forecastRuns(cfg: Pick<WindConfig, 'stations'>, from: number, offline = false): Promise<ForecastRun[]> {
   if (!offline) {
     try {
       const issues = await issuesAt(cfg.stations[0].id);
@@ -129,6 +142,27 @@ export function mapWind({ obs, era }: WindMap, ff: number): number {
   while (obs[i + 1] < ff) i++;
   const k = obs[i + 1] > obs[i] ? (ff - obs[i]) / (obs[i + 1] - obs[i]) : 0;
   return era[i] + (era[i + 1] - era[i]) * k;
+}
+
+/** The mapped wind of a real hour, brought to what blows at 100 m at that time of the day and the year. */
+export function byDay({ means, speeds, factor }: DailyWind, at: number, wind: number, mean: number): number {
+  const time = new Date(at * 1000);
+  const month = time.getUTCMonth();
+  const step = time.getUTCHours() / 2;
+  const [hour, next] = [Math.floor(step), Math.ceil(step) % 12];
+  const [m, km] = between(means, mean);
+  const [s, ks] = between(speeds, wind);
+  const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+  const of = (place: number, h: number) => mix(factor[place][month][h][s], factor[place][month][h][s + 1], ks);
+  const now = (h: number) => mix(of(m, h), of(m + 1, h), km);
+  return wind * mix(now(hour), now(next), step % 1);
+}
+
+/** The knot under a value, and how far it is on the way to the next: from 0 to 1, also past both ends. */
+function between(knots: number[], x: number): [knot: number, share: number] {
+  let i = 0;
+  while (i < knots.length - 2 && knots[i + 1] < x) i++;
+  return [i, Math.min(1, Math.max(0, (x - knots[i]) / (knots[i + 1] - knots[i])))];
 }
 
 const km = (a: PlacedStation, lon: number, lat: number) => Math.hypot((a.lon - lon) * 111.32 * Math.cos(((a.lat + lat) / 2) * (Math.PI / 180)), (a.lat - lat) * 110.57);
@@ -197,7 +231,7 @@ export class Sky {
     const at = st.map((s) => placed.get(s.id)!);
     const near = this.near(at);
     const hours = Math.max(...st.map((s) => s.temp.length));
-    const wind100 = st.map((s, k) => s.ff.map((v) => (v === null ? null : windFactor * mapWind(at[k].wind ?? this.cfg.pooled, v))));
+    const wind100 = st.map((s, k) => s.ff.map((v, i) => (v === null ? null : windFactor * byDay(this.cfg.daily, run.from + i * H, mapWind(at[k].wind ?? this.cfg.pooled, v), at[k].mean))));
     const mix = (cell: number, value: (k: number) => number | null | undefined): number => {
       let sum = 0;
       let ws = 0;

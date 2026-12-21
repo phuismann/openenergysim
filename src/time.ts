@@ -10,16 +10,25 @@ const STEP = 364 * DAY;
 
 export interface Laid {
   shift: number;
-  /** the window's end, cut where 2025 ends before the next shift can start */
+  /** the window's end */
   to: number;
 }
 
-/** The shift for a window, so that all of it lies inside 2025. A few days a year it is cut short. */
+/** Days of the engine's year left free at its two ends: a country runs in before its window, and the prices are read a day past it. */
+const BEFORE = 7 * DAY;
+const AFTER = DAY;
+
+/**
+ * The shift for a window, so that all of it lies inside 2025. Round New Year no 364 days do that: the window then stands
+ * some weeks earlier in the engine's year. The weekday stays right, the holidays go by the real date (calendar.ts), and
+ * the weather is the forecast's.
+ */
 export function layWindow(from: number, to: number): Laid {
-  const n = Math.max(1, Math.ceil((to - YEAR_END) / STEP));
-  if (from - n * STEP >= YEAR_START) return { shift: n * STEP, to };
-  const shift = (n - 1) * STEP;
-  return { shift, to: Math.min(to, YEAR_END + shift) };
+  const n = Math.max(1, Math.ceil((to + AFTER - YEAR_END) / STEP));
+  if (from - n * STEP >= YEAR_START + BEFORE) return { shift: n * STEP, to };
+  let shift = (n - 1) * STEP;
+  while (to + AFTER - shift > YEAR_END) shift += 7 * DAY;
+  return { shift, to };
 }
 
 export const hourOf2025 = (unix: number, shift: number) => (unix - shift - YEAR_START) / H;

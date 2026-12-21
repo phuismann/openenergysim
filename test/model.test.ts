@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { allocation, congested } from '../src/battery-study.ts';
+import { BRIDGE, easter, keepCalendar, WINTER } from '../src/calendar.ts';
 import { correct, FLEET, problemsOf, readBase } from '../src/dataset.ts';
 import { daysIn, midnight, recordOf, type Kept } from '../src/days.ts';
 import { installedByState, landsIn, readDistricts, smallSolar } from '../src/districts.ts';
@@ -13,32 +14,51 @@ import { setLinks } from '../src/links.ts';
 import { BORDERS, hourly, score, tradeOf, type Hourly, type Measured } from '../src/measured.ts';
 import { placesFiles, readOutlines } from '../src/places.ts';
 import { store, deliver, orders } from '../src/storage.ts';
-import { dayPrices } from '../src/plants.ts';
-import { readyOf } from '../src/ready.ts';
+import { dayPrices, PARTS, WIDE } from '../src/plants.ts';
+import { calledFor, paysFrom, readyOf } from '../src/ready.ts';
 import { pair, ReliefWatch, share } from '../src/relief.ts';
 import { DAY, H, hourOf2025, layWindow } from '../src/time.ts';
-import { agreedTrade, lastKnown, settle, sells, forecast, outlook, type Neighbour, type Offer } from '../src/trade.ts';
+import { agreedTrade, exchange, lastKnown, settle, sells, forecast, outlook, type Neighbour, type Offer } from '../src/trade.ts';
 import { SERIES, type Correction, type District, type Plant, type SeriesKey } from '../src/types.ts';
 import { plantOf } from '../src/units.ts';
 import { problemsOfVersion, readVersions, versionOf } from '../src/versions.ts';
-import { mapWind } from '../src/weather.ts';
+import { byDay, mapWind } from '../src/weather.ts';
 
 const T = (s: string) => Date.parse(s) / 1000;
 const base = readBase();
 const fix = (x: Partial<Correction>): Correction => ({ id: 't', target: 'L0001', set: { mva: 2000 }, reason: 'r', source: 's', by: '', date: '2026-12-15', ...x });
 
-test('every day to the end of 2030 lies inside 2025, on its own weekday', () => {
-  let cut = 0;
+test('every day to the end of 2030 lies whole inside 2025, on its own weekday, with a week to run in', () => {
   for (let d = T('2026-12-15T00:00Z'); d < T('2031-01-01T00:00Z'); d += DAY) {
     const [from, want] = [d - 2 * DAY, d + 2 * DAY];
     const { shift, to } = layWindow(from, want);
+    const at = new Date(d * 1000).toISOString();
     assert.equal(shift % (7 * DAY), 0);
-    assert.ok(hourOf2025(from, shift) >= 0, `${new Date(d * 1000).toISOString()} starts before 2025`);
-    assert.ok(hourOf2025(to, shift) <= 8760, `${new Date(d * 1000).toISOString()} ends after 2025`);
-    if (to < want) cut++;
-    assert.ok(to > d - DAY, 'some of the window is left');
+    assert.equal(to, want, `${at} is cut short`);
+    assert.ok(hourOf2025(from, shift) >= 7 * 24, `${at} starts too early in 2025`);
+    assert.ok(hourOf2025(to, shift) <= 8760 - 24, `${at} ends after 2025`);
   }
-  assert.ok(cut <= 16, `${cut} days are cut short`);
+});
+
+test('the days off go by the real date, not by the day of 2025 that a day is laid on', () => {
+  const own = { weekday0: 2, holidays: [[0, 358, 359]], away: Array.from({ length: 365 }, (_, d) => (d === 357 ? 0.9 : 0)) };
+  const state = (id: string) => ({ def: { id }, engine: { calendar: own, loadAt: () => 100 } as { calendar: typeof own; loadAt: (clock: number) => number } });
+  const co = { regions: [state('DE-NW'), state('DE-BE')] };
+  const shift = 364 * DAY;
+  keepCalendar(co, shift);
+  const [nw, be] = co.regions.map((r) => r.engine.calendar);
+  const day = (s: string) => hourOf2025(T(`${s}T00:00Z`), shift) / 24;
+  assert.ok(nw.holidays[0].includes(day('2026-12-25')) && nw.holidays[0].includes(day('2026-12-26')));
+  assert.ok(!nw.holidays[0].includes(day('2026-12-24')), 'Christmas Eve lies on 25 December 2025 and is no holiday');
+  assert.equal(nw.away[day('2026-12-24')], WINTER['12-24']);
+  assert.equal(nw.away[day('2026-12-21')], 0);
+  // A Sunday between the years is quieter than others; a working day has its own measure.
+  const load = (s: string) => co.regions[0].engine.loadAt(day(s) * 1440 + 720);
+  assert.deepEqual(['2026-12-20', '2026-12-25', '2026-12-27', '2026-12-28', '2027-01-03'].map((s) => Math.round(load(s))), [100, 94, 94, 100, 100]);
+  // Corpus Christi, 4 June 2026: a holiday in one state, and the Friday after it a bridge there.
+  assert.ok(nw.holidays[0].includes(day('2026-06-04')) && !be.holidays[0].includes(day('2026-06-04')));
+  assert.deepEqual([nw.away[day('2026-06-05')], be.away[day('2026-06-05')]], [BRIDGE, 0]);
+  assert.deepEqual([2025, 2026, 2027, 2038].map((y) => new Date(easter(y) * 1000).toISOString().slice(5, 10)), ['04-20', '04-05', '03-28', '04-25']);
 });
 
 test('a correction changes its target only, and the version', () => {
@@ -58,9 +78,33 @@ test('biomass follows the month, and the version with it', () => {
 test('what the plants can do is read before the hours shown, never from them', () => {
   const until = T('2026-12-14T00:00Z');
   const line = (before: number, after: number): Hourly => new Map(Array.from({ length: 10 * 24 }, (_, i) => [until + (i - 8 * 24) * H, i < 8 * 24 ? before + (i % 24) : after]));
-  const m = { series: { lignite: line(9000, 99), coal: line(5000, 99999), gas: line(8000, 1) }, rest: line(5000, 0) } as unknown as Measured;
-  assert.deepEqual(readyOf(m, until), { lignite: 9023, coal: 5023, gas: 8023, gasLeast: 8000, ligniteLeast: 9001, coalLeast: 5001, rest: 5012 });
+  const m = { series: { lignite: line(9000, 99), coal: line(5000, 99999), gas: line(8000, 1), hydro: line(1500, 1), price: line(100, 9999) }, rest: line(5000, 0) } as unknown as Measured;
+  assert.deepEqual(readyOf(m, until), { lignite: 9023, coal: 5023, gas: 8023, hydro: 1512, gasLeast: 8000, ligniteLeast: 9001, coalLeast: 5001, lignitePays: 110, coalPays: 110, rest: 5012 });
   assert.equal(readyOf(m, until - 6 * DAY), null, 'two days are too few');
+});
+
+test('blocks that went out of service count as gone, those that stood still on a cheap day do not', () => {
+  const from = T('2026-12-07T00:00Z');
+  const until = from + 7 * DAY;
+  const line = (f: (day: number, hour: number) => number): Hourly => new Map(Array.from({ length: 7 * 24 }, (_, i) => [from + i * H, f(Math.floor(i / 24), i % 24)]));
+  // Dear by day, cheap by night: all of the plants run by day.
+  const price = line((_, h) => (h >= 6 && h < 22 ? 150 : 60));
+  const usual = (h: number) => (h >= 6 && h < 22 ? 10000 : 7000);
+  assert.equal(calledFor(line((_, h) => usual(h)), price, from, until), 10000);
+  // Two gigawatts and a half less since the last morning, at the same price.
+  assert.equal(calledFor(line((d, h) => usual(h) - (d === 6 ? 2500 : 0)), price, from, until), 7500);
+  // As little on a last day of storm, when the price paid for no more.
+  assert.equal(calledFor(line((d, h) => (d === 6 ? 7500 : usual(h))), line((d, h) => (d < 6 && h >= 6 && h < 22 ? 150 : 60)), from, until), 10000);
+});
+
+test('the price from which plants run is read from what they made at each price', () => {
+  const from = T('2026-12-07T00:00Z');
+  const until = from + 7 * DAY;
+  const price: Hourly = new Map(Array.from({ length: 7 * 24 }, (_, i) => [from + i * H, 40 + ((i * 37) % 168)]));
+  const plants = (pays: number): Hourly => new Map([...price].map(([h, p]) => [h, 4000 + 6000 * PARTS.filter((x) => p >= pays * (1 + WIDE * x)).length / PARTS.length]));
+  for (const pays of [80, 120, 140]) assert.equal(paysFrom(plants(pays), price, from, until, 10000, 4000), pays);
+  assert.equal(paysFrom(plants(80), price, from, from + DAY, 10000, 4000), null, 'a day is too little');
+  assert.equal(paysFrom(plants(80), price, from, until, 4000, 4000), null, 'nothing answers to the price');
 });
 
 test('what was built since 2025 stands in the month, and there is less of it before', () => {
@@ -80,6 +124,32 @@ test('one bounded price clears a schedule, including responsive neighbours', () 
   assert.deepEqual(settle([home],abroad),a);
   assert.ok(Math.abs(forecast([home],abroad,10).price-a.price)<1e-7);
   assert.throws(()=>settle([{...home,base:-50}],abroad),/Unbalanced auction/);
+});
+
+test('the country as it is trades as agreed whatever its plants cost, and a version that changes nothing does too', () => {
+  const home: Offer = { base: -15, prices: [0, 80, 120], mw: [5, 10, 5] };
+  const own: Neighbour[] = [{ agreed: 2, price: 60, cap: 8, rise: 0.5 }];
+  // The exchange finds a price between the neighbour's and what the plants ask for.
+  const found = exchange([home], own);
+  assert.ok(found > 60 && found < 80, `${found}`);
+  const bound = [{ ...own[0], price: found, slack: 100 }];
+  const today = settle([home], bound);
+  assert.equal(today.trade[0], 2);
+  assert.ok(today.price > found, 'the plants that deliver it cost more');
+  // The same country, answering to what it paid.
+  const again = settle([home], [{ ...own[0], price: today.price }]);
+  assert.ok(Math.abs(again.trade[0] - 2) < 1e-6 && Math.abs(again.price - today.price) < 1e-6);
+  // With less plant of its own the price goes up and more comes in.
+  const less = settle([{ ...home, mw: [5, 6, 5] }], [{ ...own[0], price: today.price }]);
+  assert.ok(less.price > today.price && less.trade[0] > 2);
+  // Where the plants cannot deliver, the agreed trade gives way before anyone goes without.
+  const poor = settle([{ ...home, base: -23 }], bound);
+  assert.ok(poor.trade[0] > 2 && poor.price > found + 100 && poor.lacks[0] === 0);
+  for (const n of [own, bound]) {
+    const curve = forecast([home], n, 6);
+    assert.ok(Math.abs(curve.price - settle([home], n).price) < 1e-6);
+    assert.ok(curve.buy.every((v, i) => !i || v >= curve.buy[i - 1]));
+  }
 });
 
 test('a version that lacks power clears at the price limit, and the states that draw share what is missing', () => {
@@ -454,6 +524,31 @@ test('the wind map keeps order past both its ends', () => {
   const v = [0, 0.5, 1, 1.5, 3.2, 6, 9, 20].map((x) => mapWind(m, x));
   assert.equal(v[0], 0);
   for (let i = 1; i < v.length; i++) assert.ok(v[i] > v[i - 1]);
+});
+
+test('the wind at 100 m is brought down at noon more than at night, most in summer and in light wind', () => {
+  const { daily, stations } = JSON.parse(readFileSync(new URL('../config/wind.json', import.meta.url), 'utf8'));
+  assert.equal(daily.factor.length, daily.means.length);
+  for (const place of daily.factor) {
+    assert.equal(place.length, 12);
+    for (const month of place) {
+      assert.equal(month.length, 12);
+      for (const row of month) assert.ok(row.length === daily.speeds.length && row.every((x: number) => x > 0.4 && x < 2));
+    }
+  }
+  assert.ok(stations.every((s: { mean: number }) => s.mean > 0.5 && s.mean < 14));
+  const at = (time: string, wind: number, mean = 3) => byDay(daily, T(time), wind, mean) / wind;
+  assert.ok(at('2026-12-15T12:00Z', 8) < at('2026-12-15T02:00Z', 8) - 0.05);
+  assert.ok(at('2026-07-15T12:00Z', 8) < at('2026-12-15T12:00Z', 8));
+  assert.ok(at('2026-12-15T12:00Z', 16) > at('2026-12-15T12:00Z', 6));
+  assert.ok(at('2026-12-15T12:00Z', 10, 7) > at('2026-12-15T12:00Z', 10, 2.5) + 0.05, 'at sea the wind hardly knows the hour');
+  // Between two hours of the table, and past both ends of its speeds.
+  const place = (x: number) => Array.from({ length: 12 }, () => Array.from({ length: 12 }, (_, i) => (i === 0 ? [x, x] : [2 * x, 3 * x])));
+  const flat = { means: [3, 7], speeds: [5, 10], factor: [place(1), place(2)] };
+  assert.equal(byDay(flat, T('2026-01-01T01:00Z'), 5, 3), 7.5);
+  assert.equal(byDay(flat, T('2026-01-01T04:00Z'), 20, 1), 60);
+  assert.equal(byDay(flat, T('2026-01-01T23:00Z'), 1, 3), 1.5);
+  assert.equal(byDay(flat, T('2026-01-01T00:00Z'), 5, 5), 7.5);
 });
 
 test('a hole in a ring is outside', () => {

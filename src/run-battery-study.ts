@@ -40,6 +40,7 @@ const {windFactor,sunFactor,gasEurPerMWh:gas}=ref.tuning;
 const conditions={shift,runs,windFactor,sunFactor,gas};
 const bench=await Bench.open(), E=await loadEngine();
 const state=process.argv.includes('--frozen-r5')?readFileSync(priorStart,'utf8'):bench.stateAt(begin,shift,data.version);
+bench.answersToHub=true;
 bench.borderDepth=Number(process.env.GRID_BORDER_DEPTH??1);
 assert.ok(Number.isFinite(bench.borderDepth)&&bench.borderDepth>0);
 const installed=installedByState(ROOT,data), districts=readDistricts(ROOT).rows;

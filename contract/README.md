@@ -10,8 +10,9 @@ New fields may be added without raising it.
 - `series`: `load, wind, solar, lignite, coal, gas, biomass, hydro, net, price`, each with `model`,
   `measured` (null where not known yet) and `score` over the hours both hold. MW; `price` in EUR/MWh;
   `net` is net imports, so exports are negative.
-- `borders` contains MW into Germany. For `rules >= 6`, scheduled trade anchors a capacity-limited offer at the
-  German reference price. Both cases clear imports, exports and domestic offers at one price per quarter.
+- `borders` contains MW into Germany. From `rules` 7 on it is what was agreed on the exchange, for the country as it is.
+  Under `rules` 6 it moved with the price around that. In another version of the country (`versions.json`) it
+  moves as that version's price moves away from the price of the country as it is.
   The reported border flows include grid redispatch. National net imports also include residual balancing and
   the Luxembourg adjustment. Missing future schedules repeat the preceding day where available.
 - `storage` is optional in contract 1. Each row has a state `id` and separate `battery` and `pumped` traces.

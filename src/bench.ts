@@ -2,6 +2,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { engineFile, engineVersion, loadEngine, putDataset, ROOT, RULES, type Engine } from './engine.ts';
+import { keepCalendar } from './calendar.ts';
 import { LINES_EVERY } from './lines.ts';
 import { steerLinks } from './links.ts';
 import { CACHE, readJson, writeWhole } from './net.ts';
@@ -10,7 +11,7 @@ import { spreadPlants, biogasByDay } from './plants.ts';
 import { DAY, H, hourOf2025, iso, YEAR_START } from './time.ts';
 import type { Ready } from './ready.ts';
 import { ReliefWatch } from './relief.ts';
-import { agreedTrade, lastKnown, nationalMarket, DEPTH, type Agreed } from './trade.ts';
+import { agreedTrade, lastKnown, nationalMarket, DEPTH, type Agreed, type Today } from './trade.ts';
 import { attachStorage } from './storage.ts';
 import { SOURCES, type Dataset, type District, type Line, type SeriesKey, type SkyFrames, type Source } from './types.ts';
 import { Sky, type ForecastRun, type WindConfig } from './weather.ts';
@@ -54,6 +55,11 @@ export class Bench {
   /** another version of the country is on the bench: it may lack power (`settle` in trade.ts) */
   private version = false;
   private hub = (_h:number):number=>{throw Error('Call setMarkets before running the grid')};
+  /** for the battery study: both of its cases answer to Germany's published price, which the map's runs never read */
+  answersToHub = false;
+  private ready: Ready | null = null;
+  /** what the country as it is paid; its other versions trade by it */
+  private today: Today = new Map();
   private luxembourg: Hourly = new Map();
 
   private constructor(E: Engine) {
@@ -71,9 +77,11 @@ export class Bench {
     return new Bench(await loadEngine());
   }
 
-  /** All versions use the same national auction, independent of run order. `version`: another one than the country as it is. */
+  /** `version`: another one than the country as it is. It trades by what that one paid in its last run (trade.ts). */
   use(d: Dataset, base: Dataset, ready: Ready | null, version = false): { notSimulated: string[] } {
     this.version = version;
+    this.ready = ready;
+    if (!version) this.today = new Map();
     const done = putDataset(this.E, d, base, ready);
     this.panels = this.E.MODELS_2025.map((state: Engine) => ({ state, roofs: state.rooftopMW, parks: state.weather.filter((w: unknown[]) => w[9] === 'pv').map((unit: number[]) => ({ unit, mw: unit[5] })) }));
     this.shine(this.sunFactor);
@@ -131,15 +139,21 @@ export class Bench {
     return Math.ceil((hourOf2025(unix, shift) * 60 + this.E.UTC_LAG_MIN) / 15) * 15;
   }
 
-  private open(json: string | null): Engine {
+  /** `runningIn`: the days before the ones asked for. The plants of now can be too few for a colder week of the year; the country as shown may not run short. */
+  private open(json: string | null, shift: number, runningIn = false): Engine {
     const saved=json===null?null:JSON.parse(json);
     const options={ couplingMinutes:15 };
     const co = saved === null ? this.E.foundCampaign(this.E.GERMANY,options) : this.E.campaignOf(this.E.GERMANY,saved,options);
     if (!co) throw new Error('the kept state does not open');
-    spreadPlants(co);
+    keepCalendar(co, shift);
+    spreadPlants(co, { lignite: this.ready?.lignitePays ?? null, coal: this.ready?.coalPays ?? null });
     biogasByDay(co, this.dap);
     attachStorage(co,this.E.MODELS_2025,saved);
-    nationalMarket(co,this.E.NATIONAL_SCALE,this.agreed,this.hub,this.borderDepth,this.version);
+    nationalMarket(co, this.E.NATIONAL_SCALE, this.agreed, {
+      depth: this.borderDepth,
+      mayRunShort: this.version || runningIn,
+      ...(this.answersToHub ? { hub: this.hub } : this.version ? { today: this.today } : { keep: this.today }),
+    });
     steerLinks(co);
     return co;
   }
@@ -152,8 +166,8 @@ export class Bench {
     const file = (t: number) => join(STATES, `${stateKey(dataset, shift)}${iso(t).slice(0, 10)}.json`);
     if (existsSync(file(at))) return readFileSync(file(at), 'utf8');
     let co: Engine = null;
-    for (let t = at - DAY; t >= at - 8 * DAY && !co; t -= DAY) if (existsSync(file(t))) co = this.open(readFileSync(file(t), 'utf8'));
-    co ??= this.open(null);
+    for (let t = at - DAY; t >= at - 8 * DAY && !co; t -= DAY) if (existsSync(file(t))) co = this.open(readFileSync(file(t), 'utf8'), shift, true);
+    co ??= this.open(null, shift, true);
     const end = this.minute(at, shift);
     while (co.clock < end) co.step(15);
     const json = this.E.campaignToJson(co);
@@ -184,7 +198,7 @@ export class Bench {
     /** Observe the dispatched state after each quarter, including warm-up. */
     afterStep?: (co: Engine, real: number, hour: number) => void;
   }): Simulated {
-    const co = this.open(state);
+    const co = this.open(state, shift);
     const real = 1 / this.E.NATIONAL_SCALE;
     watch?.prepare?.(co, real);
     const relief = watch ? new ReliefWatch(co, real, watch.lines, watch.districts, this.E.vreOf) : null;
