@@ -33,7 +33,9 @@ New fields may be added without raising it.
     available output and shares any remainder within its state. MW are hourly averages and sum to the model's total cut.
     Percentages use the full hour's potential, including quarters without cuts. Both values can be fractional.
   - `plans`: one every `everyHours`, sampled in the last quarter of that hour. `lines` are those that would be over `secure`
-    without the plan, how full they would be, and who takes most off them. `swaps` says who makes less and who makes
+    without the plan, how full they would be, and who takes most off them. From `rules` 9 on they are those that would be over
+    what they may carry if one circuit of the grid failed: `failing` is how full the worst failure would make each, in percent of
+    what it may carry in the weather of the hour, and `without` is the load before any failure, in percent of its rating. `swaps` says who makes less and who makes
     as many MW more in its place: `held` (wind and sun), `plants` or `border` (trade with a neighbour). `moved` and
     `borders` are the sums by place and by neighbour.
   - The grid has 220 and 380 kV only, so a bottleneck in a smaller line is not in it.

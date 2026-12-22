@@ -288,14 +288,16 @@ export function nationalMarket(co:Engine,scale:number,agreed:Agreed,{hub,keep,to
   const control = co.redispatcher;
   const plan = control.plan.bind(control);
   const ids=new Map<string,number>(abroad.map((n:Engine,i:number)=>[n.id,i]));
-  control.plan=(levers:Engine[],...rest:unknown[])=>{
+  // Only some neighbours take part, each one way and up to so many MW (gridrules.ts).
+  co.borderLimits=(levers:Engine[])=>{
+    const only=(globalThis as Engine).__rd?.borders as Record<string,{up:number;down:number}>|undefined;
     for(const l of levers){
       const i=ids.get(l.key);
       if(i===undefined)continue;
       const n=latest[i], mw=co.clearing.trade[i];
-      l.up=Math.max(0,Math.min(FOR_LINES*n.cap,n.cap-mw));
-      l.down=Math.max(0,Math.min(FOR_LINES*n.cap,n.cap+mw));
+      l.up=Math.max(0,Math.min(only?only[l.key]?.up??0:FOR_LINES*n.cap,n.cap-mw));
+      l.down=Math.max(0,Math.min(only?only[l.key]?.down??0:FOR_LINES*n.cap,n.cap+mw));
     }
-    return plan(levers,...rest);
   };
+  control.plan=(levers:Engine[],...rest:unknown[])=>{ co.borderLimits(levers); return plan(levers,...rest); };
 }

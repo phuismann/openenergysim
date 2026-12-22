@@ -93,18 +93,14 @@ In the description, say:
 
 ## Good first tasks
 
-- **Lines with a missing circuit.** Nine of the first ten corrections were a piece of line listed with one circuit where
-  two run. Seven more pieces have one circuit between neighbours with two: L0136, L0774, L0775, L0972, L0979, L0998 and
-  L1007. Some may be right as they are. Compare each with OpenStreetMap.
+- **A circuit that the map does not describe.** The lines from L3000 on follow the circuits of OpenStreetMap. The 123 older ids
+  are what no circuit there describes, and their number of circuits and voltage come from an older source. Compare one with
+  the operator's public pages, and correct OpenStreetMap or add a correction.
 - **Lines that make the model curtail.** If a line is listed with too few circuits or at the wrong voltage, wind and
   solar power is curtailed for no reason. `relief.plans` in [run.json](https://github.com/phuismann/openenergysim/releases/download/results/run.json)
-  has the lines that would be over 70 % of their rating, every second hour: `line` is the place in `lines` of `grid.json`,
-  from 0, and `without` the percent. In the run of 16 to 18 December 2026 three short 220 kV lines stood out: L0540 (Borna
-  to Gera) in all 36 plans with up to 140 %, L0877 (Mannheim to Sandhausen) in 27 with up to 122 %, and L0238
-  (Henstedt-Ulzburg to Norderstedt) in 24 with up to 142 %. They may be right as they are. What is missing is a public source
-  for their circuits and voltage.
-- **A doubtful line.** L0013 (Bad Schwartau West to Bad Schwartau) looks doubtful in the model too, and has no public source
-  for its circuits and voltage either.
+  has the lines that would be too full if one circuit failed, every second hour: `line` is the place in `lines` of `grid.json`,
+  from 0, and `failing` how full it would be, in percent of what it may carry. What is missing is mostly a public source for the
+  circuits and the voltage.
 - **Plants of a source that is far off.** [days.json](https://github.com/phuismann/openenergysim/releases/download/results/days.json)
   has the mean error of each finished day in MW, as `series.<source>.score.mae`. `score` is null on days the model did
   not run. Take a source with a large error over several days and compare its largest plants with the

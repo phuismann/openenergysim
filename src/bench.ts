@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { engineFile, engineVersion, loadEngine, putDataset, ROOT, RULES, type Engine } from './engine.ts';
 import { keepCalendar } from './calendar.ts';
+import { gridRulesOf, installGridRules, type GridRules } from './gridrules.ts';
 import { LINES_EVERY } from './lines.ts';
 import { steerLinks } from './links.ts';
 import { CACHE, readJson, writeWhole } from './net.ts';
@@ -44,6 +45,8 @@ const stateKey = (dataset: string, shift: number) => `${engineVersion().replace(
 export class Bench {
   private readonly E: Engine;
   private readonly sky: Sky;
+  private readonly era: Engine;
+  private grid: GridRules | null = null;
   private readonly dap: Engine;
   private readonly gasBase: number[];
   private readonly priceBase: Map<string, Float64Array>;
@@ -66,6 +69,7 @@ export class Bench {
     this.E = E;
     const era = E.Era5Field.parse(engineFile('era5-2025.bin'));
     E.setEra5(era);
+    this.era = era;
     this.sky = new Sky(era, windConfig());
     this.dap = E.DayAheadPrices.parse(engineFile('prices-2025.bin'));
     E.setDayAheadPrices(this.dap);
@@ -83,6 +87,7 @@ export class Bench {
     this.ready = ready;
     if (!version) this.today = new Map();
     const done = putDataset(this.E, d, base, ready);
+    this.grid = gridRulesOf(d);
     this.panels = this.E.MODELS_2025.map((state: Engine) => ({ state, roofs: state.rooftopMW, parks: state.weather.filter((w: unknown[]) => w[9] === 'pv').map((unit: number[]) => ({ unit, mw: unit[5] })) }));
     this.shine(this.sunFactor);
     return done;
@@ -154,6 +159,7 @@ export class Bench {
       mayRunShort: this.version || runningIn,
       ...(this.answersToHub ? { hub: this.hub } : this.version ? { today: this.today } : { keep: this.today }),
     });
+    installGridRules(co, this.era, this.grid!, 1 / this.E.NATIONAL_SCALE, shift, this.E.UTC_LAG_MIN, runningIn);
     steerLinks(co);
     return co;
   }

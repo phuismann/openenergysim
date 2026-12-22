@@ -154,8 +154,9 @@ with its reason.
    (`src/storage.ts`). The accepted volumes change its own inventory at delivery.
 7. Simulate yesterday to tomorrow in steps of 15 minutes and write the hours.
 8. Write down what was done for full lines (`src/relief.ts`). Every quarter-hour the engine compares the market's plan
-   with the lines. Where one would be over 70 % of its rating, it curtails wind and sun before it or lets a plant make
-   less, and another place makes more.
+   with the lines. The grid must stand if any one circuit fails (`src/secure.ts`), and a line carries what the weather of
+   the hour allows (`src/ampacity.ts`). Where that would not hold, wind and sun before the line are curtailed or a plant
+   makes less, and another place makes more. The facts about single places are in `src/gridrules.ts`.
 9. Put each finished day together (`src/days.ts`): what was measured, and what the model had made of it. That is the
    record of how well it does, day after day.
 10. Once an hour, run each version of Germany on the same inputs (`src/versions.ts`). Nobody agreed any

@@ -23,7 +23,7 @@ interface Plan {
   /** MW each makes more, or less */
   mw: number[];
   /** each line over its limit without the plan: its place in the dataset, MW on it, and what it feels of a MW of each lever */
-  over: { line: number; mw: number; felt: Float64Array }[];
+  over: { line: number; mw: number; felt: Float64Array; failing?: number }[];
   /** MW that one lever makes less and another more in its place */
   swaps: { from: number; to: number; mw: number }[];
 }
@@ -69,15 +69,18 @@ export class ReliefWatch {
       const at = new Map(levers.map((l, i) => [l, i]));
       const tried: [number, number][] = [];
       for (let i = 0; i + 1 < asked.length; i += 2) tried.push([at.get(asked[i])!, at.get(asked[i + 1])!]);
-      const swaps = pair(Array.from(out.delta as Float64Array, (v) => v * real), tried);
+      const change = Array.from(out.delta as Float64Array, (v) => v * real);
+      // The plan of secure.ts writes its own pairs down, and names the lines that a failure would make too full.
+      const swaps: Plan['swaps'] = out.swaps ? out.swaps.map((s: Plan['swaps'][number]) => ({ ...s, mw: s.mw * real })) : pair(change, tried);
+      const failing = out.starts ? new Map<number, number>(out.starts) : null;
       const over: Plan['over'] = [];
       r.lines.forEach((line: number, k: number) => {
-        if (Math.abs(before[line]) < limitOf(line) * 1.005) return;
+        if (failing ? !failing.has(line) : Math.abs(before[line]) < limitOf(line) * 1.005) return;
         const felt = new Float64Array(levers.length);
         r.feel(levers, k, felt);
-        over.push({ line, mw: before[line] * real, felt });
+        over.push({ line, mw: before[line] * real, felt, ...(failing ? { failing: failing.get(line)! } : {}) });
       });
-      this.plan = { keys: levers.map((l) => l.key), mw: Array.from(out.delta as Float64Array, (v) => v * real), over, swaps };
+      this.plan = { keys: levers.map((l) => l.key.replace('~sea', '')), mw: change, over, swaps };
       return out;
     };
   }
@@ -100,7 +103,11 @@ export class ReliefWatch {
     const e = (this.hours[h] ??= { n: 0, mw: new Map(), could: new Map() });
     e.n++;
     const { plan } = this;
-    const lever = new Map(plan ? plan.keys.flatMap((k, i) => (k.startsWith('wind:') ? [[k.slice(5), Math.max(0, -plan.mw[i])] as const] : [])) : []);
+    // A district by the sea has two levers, one for its farms at sea and one for its wind and sun on land.
+    const lever = new Map<string, number>();
+    plan?.keys.forEach((k, i) => {
+      if (k.startsWith('wind:')) lever.set(k.slice(5), (lever.get(k.slice(5)) ?? 0) + Math.max(0, -plan.mw[i]));
+    });
     for (const r of this.co.regions) {
       if (!r.last) continue;
       const { ids, wind, pv } = this.co.zones.vreShares(r.def.id) as { ids: string[]; wind: Float64Array; pv: Float64Array };
@@ -169,7 +176,7 @@ export class ReliefWatch {
       swaps.set(key, [...who[from], ...who[to], was + mw] as ReliefPlan['swaps'][number]);
     }
     out.swaps = [...swaps.values()].map((x): ReliefPlan['swaps'][number] => [x[0], x[1], x[2], x[3], Math.round(x[4])]).filter((x) => x[4] >= LEAST).sort((a, b) => b[4] - a[4]);
-    for (const { line, mw, felt } of plan.over) {
+    for (const { line, mw, felt, failing } of plan.over) {
       const at = order.get(line);
       if (at === undefined) continue;
       const way = Math.sign(mw);
@@ -179,9 +186,9 @@ export class ReliefWatch {
         .sort((a, b) => b.off - a.off)
         .slice(0, NAMED)
         .map(({ i, change, off }): ReliefPlan['lines'][number]['by'][number] => [...who[i], Math.round(change), Math.round(off)]);
-      out.lines.push({ line: at, without: Math.round((100 * Math.abs(mw)) / this.lines[line].mva), by });
+      out.lines.push({ line: at, without: Math.round((100 * Math.abs(mw)) / this.lines[line].mva), ...(failing ? { failing: Math.round(100 * failing) } : {}), by });
     }
-    out.lines.sort((a, b) => b.without - a.without);
+    out.lines.sort((a, b) => (b.failing ?? b.without) - (a.failing ?? a.without));
     return out;
   }
 

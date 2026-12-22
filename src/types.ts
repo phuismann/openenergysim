@@ -205,6 +205,8 @@ export interface ReliefPlan {
     line: number;
     /** percent of its rating it would carry */
     without: number;
+    /** percent of what it may carry that would be on it after the worst single failure; from `rules` 9 on */
+    failing?: number;
     /**
      * who takes most off it: wind and sun held back, other plants, or trade with a neighbour; its place
      * (a neighbour's code); MW it makes more or less in all; MW this takes off the line

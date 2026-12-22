@@ -45,7 +45,7 @@ export const MODEL_KINDS: Record<string, string[]> = {
 };
 const STORES = ['pumped', 'battery'];
 /** Raise it when `putDataset`, trade.ts, plants.ts, weather.ts or calendar.ts change how the country runs: kept states and tunings of before are then left. */
-export const RULES = 8;
+export const RULES = 9;
 /** The engine's own share of each kind that runs at any price (`MUST_RUN_2025`), and the bid it holds such plant at. */
 const HELD = { lignite: 0.22, coal: 0.1, gas: 0.15 };
 const ANY_PRICE = -50;

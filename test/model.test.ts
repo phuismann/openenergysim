@@ -18,6 +18,9 @@ import { store, deliver, orders } from '../src/storage.ts';
 import { dayPrices, PARTS, WIDE } from '../src/plants.ts';
 import { calledFor, paysFrom, readyOf } from '../src/ready.ts';
 import { pair, ReliefWatch, share } from '../src/relief.ts';
+import { regional, regionOf } from '../src/ampacity.ts';
+import { countedAt, gridRulesOf } from '../src/gridrules.ts';
+import { securePlanner, type Rules } from '../src/secure.ts';
 import { DAY, H, hourOf2025, layWindow, YEAR_START } from '../src/time.ts';
 import { agreedTrade, exchange, lastKnown, settle, sells, forecast, outlook, type Neighbour, type Offer } from '../src/trade.ts';
 import { SERIES, type Correction, type District, type Plant, type SeriesKey } from '../src/types.ts';
@@ -27,7 +30,7 @@ import { mapWind, Sky, windAloft, type ForecastRun, type Three, type WindConfig 
 
 const T = (s: string) => Date.parse(s) / 1000;
 const base = readBase();
-const fix = (x: Partial<Correction>): Correction => ({ id: 't', target: 'L0001', set: { mva: 2000 }, reason: 'r', source: 's', by: '', date: '2026-12-15', ...x });
+const fix = (x: Partial<Correction>): Correction => ({ id: 't', target: 'L3000', set: { mva: 2000 }, reason: 'r', source: 's', by: '', date: '2026-12-15', ...x });
 
 test('every day to the end of 2030 lies whole inside 2025, on its own weekday, with a week to run in', () => {
   for (let d = T('2026-12-15T00:00Z'); d < T('2031-01-01T00:00Z'); d += DAY) {
@@ -474,8 +477,8 @@ test('the dataset goes out in the Energy Data Model and a change comes back as a
   const of = (ref: string) => all.find((e) => e.extra?.ref === ref)!;
   const gas = base.plants.find((p) => p.fuel === 'gas')!;
   const sun = base.plants.find((p) => p.fuel === 'solar')!;
-  of('L0216').capacity = 3580;
-  of('L0216').extra!.circuits = 3;
+  of('L3001').capacity = 3580;
+  of('L3001').extra!.circuits = 3;
   of(gas.id).extra!.capacity_mw = 123;
   of(sun.id).capacity = 45;
   of(sun.id).extra!.reason = 'own';
@@ -483,7 +486,7 @@ test('the dataset goes out in the Energy Data Model and a change comes back as a
   file.members![1].members!.push({ __type__: 'NodeAsset', id: 'x', name: 'new' });
   const { corrections, added } = fromEdm(file, base, say);
   assert.equal(added, 1);
-  assert.deepEqual(Object.fromEntries(corrections.map((c) => [c.target, c.set])), { L0216: { mva: 3580, circuits: 3 }, S0001: { name: 'Elsewhere' }, [gas.id]: { mw: 123 }, [sun.id]: { mw: 45 } });
+  assert.deepEqual(Object.fromEntries(corrections.map((c) => [c.target, c.set])), { L3001: { mva: 3580, circuits: 3 }, S0001: { name: 'Elsewhere' }, [gas.id]: { mw: 123 }, [sun.id]: { mw: 45 } });
   assert.equal(corrections.find((c) => c.target === sun.id)!.reason, 'own');
   for (const c of corrections) assert.deepEqual(problemsOf(c, base), []);
 });
@@ -503,10 +506,10 @@ test('a unit finds its plant by place, source, letter and room', () => {
 
 test('a line at another voltage joins the stations of that voltage', () => {
   const set = { kv: 380, from: 'S0575', to: 'S0528', circuits: 2, mva: 3396, xpu: 0.0004 };
-  const d = correct(base, [fix({ target: 'L0004', set })]);
-  const l = d.lines.find((x) => x.id === 'L0004')!;
+  const d = correct(base, [fix({ target: 'L3002', set })]);
+  const l = d.lines.find((x) => x.id === 'L3002')!;
   assert.deepEqual([l.kv, l.from, l.to], [380, 'S0575', 'S0528']);
-  for (const part of [{ kv: 380 }, { from: 'S0575', to: 'S0528' }, { ...set, to: 'S0007' }, { ...set, to: 'S0575' }, { ...set, kv: 220 }]) assert.ok(problemsOf(fix({ target: 'L0004', set: part as Correction['set'] }), base).length, JSON.stringify(part));
+  for (const part of [{ kv: 380 }, { from: 'S0575', to: 'S0528' }, { ...set, to: 'S0007' }, { ...set, to: 'S0575' }, { ...set, kv: 220 }]) assert.ok(problemsOf(fix({ target: 'L3002', set: part as Correction['set'] }), base).length, JSON.stringify(part));
 });
 
 test('wrong corrections are refused', () => {
@@ -691,4 +694,62 @@ test('a wrong version is refused', () => {
   assert.ok(wrong({ set: { nuclear: 1 } }) && wrong({ set: { solar: -1 } }) && wrong({ set: { solar: '9' } }));
   const [line] = good.lines!;
   assert.ok(wrong({ lines: [{ ...line, to: 'S9999' }] }) && wrong({ lines: [{ ...line, mw: 1e6 }] }) && wrong({ lines: [{ ...line, path: [[9, 50], [10, 51]] }] }));
+});
+
+/** Three places, each joined to the other two by one line of the same kind. A fourth line, a cable from abroad, ends at the first place. */
+function triangle(kv = 380) {
+  const lines = [[0, 1], [0, 2], [1, 2]].map(([a, b]) => ({ a, b, kv, circuits: 1, mva: 100, transformer: false }));
+  // MW on each line for a MW from a place to the last one.
+  const rows = [[1 / 3, -1 / 3, 0], [2 / 3, 1 / 3, 0], [1 / 3, 2 / 3, 0]].map((r) => Float64Array.from(r));
+  const grid = {
+    lines: [...lines, { a: 0, b: 0, kv: 380, circuits: 1, mva: 100, transformer: false }],
+    topology: () => ({ ac: [0, 1, 2], edgeW: [1, 1, 1], star: [0, 1, 2] }),
+    lineRow: (k: number) => rows[k],
+    sensitivity: (at: { node: number; w: number }[]) => Float64Array.from([0, 1, 2, 3], (k) => (k < 3 ? at.reduce((a, x) => a + x.w * rows[k][x.node], 0) : 0)),
+  };
+  const lever = (key: string, node: number, up: number, down: number, priceUp = 60, priceDown = 0) => ({ key, weights: () => [{ node, w: 1 }], up, down, priceUp, priceDown });
+  return { grid, levers: [lever('wind:A', 0, 0, 200), lever('firm:B', 1, 200, 0)] };
+}
+const RULES_OF = (most: number, gives: Rules['gives'] = null): Rules => ({ most: () => most, held: [], gives });
+
+test('wind is held back until the grid stands without any one line, and no further', () => {
+  const { grid, levers } = triangle();
+  // 200 MW from A to B: 133 straight on, 67 by way of C. Without the straight line all of it goes by way of C, which carries 150.
+  const flow = Float64Array.from([400 / 3, 200 / 3, -200 / 3, 0]);
+  const plan = securePlanner(grid, RULES_OF(150))(levers, flow);
+  assert.ok(Math.abs(plan.delta[0] + 50) < 0.5 && Math.abs(plan.delta[1] - 50) < 0.5, `${plan.delta}`);
+  assert.ok(Math.abs(flow[0] - 100) < 0.5 && Math.abs(flow[1] - 50) < 0.5);
+  assert.deepEqual(plan.swaps.map((s) => [s.from, s.to, Math.round(s.mw)]), [[0, 1, 50]]);
+  assert.ok(plan.starts.every(([, full]) => Math.abs(full - 200 / 150) < 1e-6) && plan.starts.length === 3);
+  const calm = securePlanner(grid, RULES_OF(200))(levers, Float64Array.from([400 / 3, 200 / 3, -200 / 3, 0]));
+  assert.ok(calm.delta.every((v) => v === 0) && !calm.starts.length);
+});
+
+test('a cable that gives way by itself saves wind, and only on the lines it is known for', () => {
+  const held = (gives: Rules['gives']) => {
+    const { grid, levers } = triangle();
+    return -securePlanner(grid, RULES_OF(150, gives))(levers, Float64Array.from([400 / 3, 200 / 3, -200 / 3, -60])).delta[0];
+  };
+  const none = held(null);
+  const all = held({ cable: 3, lines: [0, 1, 2] });
+  assert.ok(all < none - 5 && all >= 0, `${none} ${all}`);
+  assert.ok(Math.abs(held({ cable: 3, lines: [] }) - none) < 1e-9);
+});
+
+test('in cold wind a line carries more than on a hot still day, never less than its rating', () => {
+  assert.equal(regional(1, 38), 1);
+  assert.ok(regional(1, 30) === 1 && regional(7, 2) === 1.5 && regional(4.5, 12) === 1.35);
+  for (let t = -10; t < 40; t += 5) for (let w = 0; w < 8; w++) assert.ok(regional(w, t) >= 1 && regional(w + 1, t) >= regional(w, t) && regional(w, t) >= regional(w, t + 5));
+  assert.deepEqual([[9.9, 54.3], [13.4, 53.6], [7, 51.5], [13, 51.8], [8.4, 49.5], [9.2, 48.6], [11.6, 48.1]].map(([lon, lat]) => regionOf(lon, lat)), [1, 2, 3, 4, 5, 7, 9]);
+});
+
+test('wind held back counts at the price of its year, which begins in October', () => {
+  assert.deepEqual(['2025-09-30', '2025-10-01', '2026-09-30', '2026-12-22', '2029-01-01'].map((d) => countedAt(T(`${d}T12:00Z`))), [325.8, 942.8, 942.8, 798.6, 798.6]);
+});
+
+test('the places that the rules of the grid name are in the data', () => {
+  const { landing, spots } = gridRulesOf(base);
+  assert.deepEqual(Object.values(landing).map((i) => base.stations[i].name.split(' ')[0]).includes('Lubmin') || Object.keys(landing).length === 7, true);
+  for (const id of ['L3383', 'L1215', 'L3739', 'L3031', 'L0238', 'L3747']) assert.ok(base.lines.some((l) => l.id === id), id);
+  for (const kinds of Object.values(spots)) for (const nodes of Object.values(kinds)) assert.ok(Math.abs(nodes.reduce((a, x) => a + x.w, 0) - 1) < 1e-9);
 });
