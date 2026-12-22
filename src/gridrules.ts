@@ -13,8 +13,6 @@ import { securePlanner, type SecurePlan } from './secure.ts';
 import { YEAR_START } from './time.ts';
 import type { Dataset, Station } from './types.ts';
 
-/** Where the cables from the wind farms at sea reach the grid, and the farms' MW, by district: Dörpen West, Diele, Emden Ost, Wilhelmshaven, Büttel, Lubmin, Bentwisch (OpenStreetMap). */
-const LANDS: Record<string, [station: string, mw: number]> = { DE949: ['S0499', 2616], DE94C: ['S0317', 1200], DE942: ['S0539', 1600], DE94A: ['S0497', 111], DEF0E: ['S0486', 2130], DE80N: ['S0494', 1476], DE80K: ['S0454', 351] };
 /**
  * What the operators trade back for the lines, MW at most: less power from Denmark West, more from Vorarlberg's storage
  * plants. Other borders are hardly in their lists of 2024 and 2025 (netztransparenz.de, redispatch).
@@ -96,13 +94,8 @@ export interface GridRules {
 }
 
 export function gridRulesOf(data: Dataset): GridRules {
-  const sea = Object.fromEntries(
-    Object.entries(LANDS).map(([district, [id, mw]]) => {
-      const node = data.stations.findIndex((s) => s.id === id);
-      if (node < 0) throw new Error(`the substation ${id}, where power from the sea lands, is not in the data`);
-      return [district, { node, mw }];
-    })
-  );
+  // Where the cables from the farms at sea reach the grid, one substation a district (data/plants/sea.json).
+  const sea = Object.fromEntries(data.sea.map((x) => [x.district, { node: data.stations.findIndex((s) => s.id === x.station), mw: x.mw }]));
   return { data, sea, spots: spotsOf(data) };
 }
 

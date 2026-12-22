@@ -1,0 +1,29 @@
+{
+"about": "Where the power of each wind farm at sea reaches the grid on land: the farm, its MW, the substation. A farm that is being built feeds in from the day `from` on and stands whole on the day `full`; in between it grows evenly. `district`: where the simulation counts the farm if not in the district of the substation. Not in the list: alpha ventus, which joins the 110 kV grid at Hagermarsch.",
+"credit": "Which cable serves which farm: Deutsche WindGuard, Status des Offshore-Windenergieausbaus in Deutschland, first half of 2026 (windguard.de), and Wikipedia, Offshore-HGÜ-Systeme. MW: Marktstammdatenregister, © Bundesnetzagentur, dl-de/by-2-0. Substations: © OpenStreetMap contributors.",
+"farms": [
+{"name":"Trianel Windpark Borkum I and II","mw":403,"station":"S0499"},
+{"name":"Borkum Riffgrund 1","mw":327,"station":"S0499"},
+{"name":"Borkum Riffgrund 2","mw":465,"station":"S0499"},
+{"name":"Merkur","mw":406,"station":"S0499"},
+{"name":"Gode Wind 1 and 2","mw":608,"station":"S0499"},
+{"name":"Nordsee One","mw":332,"station":"S0499"},
+{"name":"BARD Offshore 1","mw":400,"station":"S0317"},
+{"name":"Veja Mate","mw":422,"station":"S0317"},
+{"name":"Deutsche Bucht","mw":260,"station":"S0317"},
+{"name":"Albatros","mw":118,"station":"S0317"},
+{"name":"Hohe See","mw":522,"station":"S0539"},
+{"name":"Global Tech I","mw":400,"station":"S0539"},
+{"name":"Gode Wind 3","mw":266,"station":"S0539"},
+{"name":"Riffgat","mw":113,"station":"S0539"},
+{"name":"Borkum Riffgrund 3","mw":913,"station":"S0539","from":"2025-12-03","full":"2026-08-31"},
+{"name":"Nordseecluster A","mw":660,"station":"S0539","from":"2026-07-22","full":"2027-02-28"},
+{"name":"EnBW He Dreiht","mw":960,"station":"S2168","from":"2025-11-25","full":"2026-09-15"},
+{"name":"Nordergründe","mw":111,"station":"S0497","district":"DE94A"},
+{"name":"Meerwind, Nordsee Ost, Amrumbank West and Kaskasi","mw":1242,"station":"S0486"},
+{"name":"Butendiek, DanTysk and Sandbank","mw":893,"station":"S0486"},
+{"name":"Wikinger, Arkona, Arcadis Ost 1 and Baltic Eagle","mw":1478,"station":"S0494"},
+{"name":"Windanker","mw":315,"station":"S0494","from":"2026-09-01","full":"2026-12-01"},
+{"name":"Baltic 1 and 2","mw":351,"station":"S0454"}
+]
+}

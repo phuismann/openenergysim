@@ -3,6 +3,11 @@
 The lines of `data/grid` from L3000 on, and the stations from S2000 on, come from the circuits that OpenStreetMap describes: each circuit is a line between its own stations, not through every point
 where lines cross or share a pylon. What no circuit describes stays as PyPSA-Eur's prebuilt network has it.
 
+The map keeps a circuit after its line was taken down, with the parts marked `removed:power` and the like. A line of
+which more than half is gone is left out; a shorter gap is a detour that the circuit does not list yet. Two
+connections that stand on the map without a circuit are named in `rebuild.py` (`MORE`): Emden Ost to Emden/Borßum, and
+Conneforde to Garrel/Ost. A line between the same stations keeps its number when the grid is built again.
+
 Run in this order, with the packages `osmium` and `shapely`. `<work>` is a folder that holds `osm/` for the results, and
 the grid as it was before in `model3/`:
 

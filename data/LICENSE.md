@@ -6,6 +6,7 @@ Each part keeps the terms of its source. If you use it, give the credit in the s
 |---|---|---|
 | `grid` and every correction to it | © OpenStreetMap contributors, in part through PyPSA-Eur's prebuilt network v0.7 | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | `plants` and every correction to them | Marktstammdatenregister, © Bundesnetzagentur, changed | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
+| `plants/sea.json` | in the file: Deutsche WindGuard and Wikipedia (which cable serves which farm), Marktstammdatenregister, © OpenStreetMap contributors | facts, each with its source |
 | `places`: people | © Statistisches Bundesamt, Gemeindeverzeichnis, 31 December 2024 | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
 | `places`: outlines, middles and districts | © [BKG](https://www.bkg.bund.de) (2025), VG250, changed | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |
 | `places`: solar, wind, biomass, hydro, batteries | Marktstammdatenregister, © Bundesnetzagentur, changed | [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0) |

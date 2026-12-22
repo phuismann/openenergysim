@@ -36,10 +36,37 @@ const FLEET_OF = Date.UTC(2025, 6, 1) / 1000;
 /** MW of that fleet. */
 export const FLEET = { solar: 100_600, wind_onshore: 65_700, wind_offshore: 9_200 };
 
+/** A farm of data/plants/sea.json. */
+export interface SeaFarm {
+  name: string;
+  mw: number;
+  station: string;
+  district?: string;
+  from?: string;
+  full?: string;
+}
+
+/** The farms at sea that feed in on a day, by substation. One that is being built grows evenly from its first power on until it stands whole. */
+export function seaOf(farms: SeaFarm[], stations: Station[], unix: number): Dataset['sea'] {
+  const out: Dataset['sea'] = [];
+  const day = (s: string): number => Date.parse(`${s}T00:00Z`) / 1000;
+  for (const f of farms) {
+    const part = f.from && f.full ? Math.min(1, Math.max(0, (unix - day(f.from)) / (day(f.full) - day(f.from)))) : 1;
+    const at = stations.find((s) => s.id === f.station);
+    if (!at) throw new Error(`the substation ${f.station}, where the power of ${f.name} lands, is not in the data`);
+    const district = f.district ?? at.district;
+    const there = out.find((x) => x.station === f.station && x.district === district);
+    if (there) there.mw += f.mw * part;
+    else if (part > 0) out.push({ district, station: f.station, mw: f.mw * part });
+  }
+  return out.map((x) => ({ ...x, mw: Math.round(x.mw) }));
+}
+
 /** The dataset before any correction, as it stands in the month of `at`. */
 export function readBase(at = Date.now() / 1000): Dataset {
   const day = new Date(at * 1000);
-  const years = (Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 15) / 1000 - FLEET_OF) / (365.25 * 86400);
+  const middle = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 15) / 1000;
+  const years = (middle - FLEET_OF) / (365.25 * 86400);
   const built = Object.fromEntries(Object.entries(BUILT).map(([k, share]) => [k, Math.round((1 + share * years) * 1000) / 1000])) as Dataset['built'];
   const stations: Station[] = read('grid/stations.geojson').features.map((f: Feature) => {
     const [lon, lat] = f.geometry.coordinates as LngLat;
@@ -51,7 +78,7 @@ export function readBase(at = Date.now() / 1000): Dataset {
     const [lon, lat] = f.geometry.coordinates as LngLat;
     return { ...f.properties, id: f.id, lon, lat } as Plant;
   });
-  return stamp({ stations, lines, plants, installed: p.installedMW, biomassMW: read('plants/biomass-months.json').monthsMW[day.getUTCMonth()], built, windPlaces: read('plants/wind-places.json').places, corrections: [], version: '' });
+  return stamp({ stations, lines, plants, installed: p.installedMW, biomassMW: read('plants/biomass-months.json').monthsMW[day.getUTCMonth()], built, sea: seaOf(read('plants/sea.json').farms, stations, middle), windPlaces: read('plants/wind-places.json').places, corrections: [], version: '' });
 }
 
 export function stamp(d: Dataset): Dataset {

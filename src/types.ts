@@ -70,6 +70,8 @@ export interface Dataset {
   biomassMW: number;
   /** what stands of each by now, as a share of the fleet of 2025 that the engine has */
   built: { solar: number; wind_onshore: number; wind_offshore: number };
+  /** the wind farms at sea that feed in by now, by the substation where their power reaches the grid on land, and the district they are counted in */
+  sea: { district: string; station: string; mw: number }[];
   /** only in another version of the country (src/versions.ts): how many times as much of it there is */
   scale?: Partial<Record<'lignite' | 'coal' | 'gas' | 'battery', number>>;
   /** for the map; the simulation has its own turbines */

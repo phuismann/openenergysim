@@ -1,6 +1,7 @@
 /** Check data/ without the engine: what a pull request can run. `npm run validate` */
 import { fileURLToPath } from 'node:url';
-import { correct, problemsOf, readBase, readCorrections } from './dataset.ts';
+import { readFileSync } from 'node:fs';
+import { correct, problemsOf, readBase, readCorrections, type SeaFarm } from './dataset.ts';
 import { readDistricts } from './districts.ts';
 import { problemsOfVersion, readVersions } from './versions.ts';
 
@@ -20,6 +21,9 @@ for (let m = 0; m < 12; m++) {
   const mw = readBase(Date.UTC(2026, m, 15) / 1000).biomassMW;
   if (!(mw > 0 && mw < 10000)) out.push(`biomass-months.json has no sound value for month ${m + 1}`);
 }
+const farms: SeaFarm[] = JSON.parse(readFileSync(new URL('../data/plants/sea.json', import.meta.url), 'utf8')).farms;
+for (const f of farms) if (!f.name || !(f.mw > 0) || !f.from !== !f.full || (f.from && !(Date.parse(f.from) < Date.parse(f.full!)))) out.push(`sea.json: ${f.name || JSON.stringify(f)} is not whole`);
+for (const m of [Date.UTC(2025, 0, 15) / 1000, Date.now() / 1000]) if (new Set(readBase(m).sea.map((x) => x.district)).size < readBase(m).sea.length) out.push('sea.json: the simulation takes one substation a district');
 for (const p of base.windPlaces) if (p.length !== 8 || !p[0] || !(p[3] > 0) || !(p[4] >= 1)) out.push(`wind-places.json: ${JSON.stringify(p)} is not whole`);
 const districts = readDistricts(fileURLToPath(new URL('..', import.meta.url)));
 const codes = new Set(districts.rows.flatMap((d) => d[4]));

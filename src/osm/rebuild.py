@@ -62,6 +62,13 @@ def place(p, kv, reach):
 own = [(i, s) for i, s in S.items() if not s['abroad'] and not s['junction']]
 def model_station(p, kv, reach):
     b = min(((km(s['at'], p), i) for i, s in own if (s['kv'] >= 380) == (kv == 380)), default=(99, None)); return b if b[0] <= reach else (99, None)
+# a circuit still lists the parts of its way that were taken down
+GONE = {w['id'] for w in X['ways'] if 'power' not in w['tags'] and any(k.endswith(':power') and k[:-6] in ('removed', 'razed', 'demolished', 'abandoned', 'was', 'disused') for k in w['tags'])}
+# connections that stand on the map but in none of its circuits: voltage, circuits, the ways of one circuit in order, and the name of a new station at the end
+MORE = [
+    ('Emden Ost - Emden/Borßum', 220, 2, [1358528224, 1282434797, 49273372, 49260381], None),
+    ('Conneforde - Garrel/Ost', 380, 2, [1358664258, 1257345901, 1453529114, 1453928794, 1453928796, 1366193867], 'Garrel/Ost'),
+]
 W = {w['id']: w for w in O['lines']}
 for w in X['ways']:
     if w['tags'].get('power') not in ('substation', 'plant', 'generator', 'planned', 'construction') and w['nodes'][0] != w['nodes'][-1]: W.setdefault(w['id'], w)
@@ -168,19 +175,33 @@ for r in O['circuits']:
         A, Z = node(a, kv, None if a[0] != 'n' else pos.get(a[1])), node(b, kv, None if b[0] != 'n' else pos.get(b[1]))
         if A == Z: continue
         x = y = 0; share = collections.Counter(); under = 0; said = NW.get((t.get('wires') or '').strip().lower())
+        gone = sum(l for w, l in parts if w['id'] in GONE) > .5 * sum(l for _, l in parts)  # a short gap is a detour that the circuit does not list yet
+        if gone: skipped['taken down'] += 1; skipped['km of lines taken down'] += round(ln)
         for w, l in parts:
             u = bundle(w['tags'], kv) or said; c = BUNDLE[kv].get(u) if u else None
             if c: x += l * c[1]; y += l; share[c[0]] += l
             if w['tags'].get('power') == 'cable' or w['tags'].get('location') in ('underground', 'underwater'): under += l
             used[w['id']].add(r['id'])
-        edges.append({'from': A, 'to': Z, 'kv': kv, 'n': mult, 'km': max(.1, ln), 'x': (x / y if y else 1), 'amps': min([a for a, l in share.items() if l >= min(1, .5 * y) and l >= .05 * y] or [BASE[kv][0]]), 'sure': y / max(.01, sum(l for _, l in parts)), 'pts': pts, 'cable': under > .5 * ln, 'rel': r['id'], 'name': t.get('name') or t.get('ref') or ''})
+        edges.append({'from': A, 'to': Z, 'kv': kv, 'n': mult, 'km': max(.1, ln), 'x': (x / y if y else 1), 'amps': min([a for a, l in share.items() if l >= min(1, .5 * y) and l >= .05 * y] or [BASE[kv][0]]), 'sure': y / max(.01, sum(l for _, l in parts)), 'pts': pts, 'cable': under > .5 * ln, 'gone': gone, 'rel': r['id'], 'name': t.get('name') or t.get('ref') or ''})
+numbered = edges; edges = [e for e in edges if not e['gone']]
+for name, kv, n, ways, new in MORE:
+    pts = []
+    for i in ways:
+        p = [xy(a) for a in W[i]['at'] if a]
+        if not pts: q = [xy(a) for a in W[ways[1]]['at'] if a]; p = p if min(km(p[-1], q[0]), km(p[-1], q[-1])) < min(km(p[0], q[0]), km(p[0], q[-1])) else p[::-1]
+        elif km(p[-1], pts[-1]) < km(p[0], pts[-1]): p = p[::-1]
+        pts += p
+    A = model_station(pts[0], kv, 2.0)[1]; Z = None if new else min((km(s['at'], pts[-1]), i) for i, s in own if (s['kv'] >= 380) == (kv == 380) and i != A)[1]
+    if new: Z = 'S%04d' % (2000 + len(stations_new)); stations_new[Z] = {'name': new, 'kv': kv, 'at': pts[-1], 'junction': False}
+    e = {'from': A, 'to': Z, 'kv': kv, 'n': n, 'km': LineString(pts).length, 'x': 1, 'amps': BASE[kv][0], 'sure': 0, 'pts': pts, 'cable': False, 'gone': False, 'rel': ways[0], 'name': name}
+    edges.append(e); numbered.append(e); print('without a circuit on the map:', name, A, Z, round(e['km'], 1), 'km')
 circuits_on = {i: sum(1 for _ in v) for i, v in used.items()}
 # which of the model's lines are described
 by = collections.defaultdict(list)
 for i, rs in used.items():
     w = W[i]; p = [xy(a) for a in w['at'] if a]
     for r in rs: by[r].append(LineString(p))
-kv_rel = {e['rel']: (e['kv'], e['n']) for e in edges}
+kv_rel = {e['rel']: (e['kv'], e['n']) for e in numbered}
 rg, rm = [], []
 for r, gs in by.items():
     for g in gs: rg.append(g); rm.append(r)
@@ -217,13 +238,17 @@ while True:
     ids = {l['id'] for l in drop}; cover['dead ends dropped, km'] += sum(l['km'] * l['circuits'] for l in drop); keep = [l for l in keep if l['id'] not in ids]
 # circuits with the same ends, wires and way are one line
 grp = collections.defaultdict(list)
-for e in edges:
+for e in numbered:
     a, b = sorted((e['from'], e['to'])); grp[a, b, e['kv'], round(math.log(e['km']) * 8), e['amps'], round(e['x'], 1)].append(e)
-out = []
+out, number = [], 2999
 for g in grp.values():
+    number += 1; g = [x for x in g if not x['gone']]
+    if not g: continue
     e = g[0]; n = sum(x['n'] for x in g); L_ = sum(x['km'] for x in g) / len(g); x = sum(x['x'] for x in g) / len(g)
-    out.append({'id': 'L%04d' % (3000 + len(out)), 'from': e['from'], 'to': e['to'], 'kv': e['kv'], 'circuits': n, 'mva': round(math.sqrt(3) * e['kv'] * e['amps'] * n / 1000), 'xpu': BASE[e['kv']][1] * L_ * x / n, 'km': round(L_, 1), 'cable': e['cable'], 'hvdc': False, 'transformer': False, 'pts': e['pts'], 'name': ' / '.join(dict.fromkeys(x['name'] for x in g if x['name'])), 'rel': [x['rel'] for x in g], 'sure': round(min(x['sure'] for x in g), 2)})
+    out.append({'id': 'L%04d' % number, 'from': e['from'], 'to': e['to'], 'kv': e['kv'], 'circuits': n, 'mva': round(math.sqrt(3) * e['kv'] * e['amps'] * n / 1000), 'xpu': BASE[e['kv']][1] * L_ * x / n, 'km': round(L_, 1), 'cable': e['cable'], 'hvdc': False, 'transformer': False, 'pts': e['pts'], 'name': ' / '.join(dict.fromkeys(x['name'] for x in g if x['name'])), 'rel': [x['rel'] for x in g], 'sure': round(min(x['sure'] for x in g), 2)})
 lines = out + keep + hv + tr
+used_by = {n for l in lines for n in (l['from'], l['to'])}
+for i in [i for i in stations_new if i not in used_by]: del stations_new[i], allS[i]
 up = {i: i for i in allS}
 def find(a):
     while up[a] != a: up[a] = up[up[a]]; a = up[a]
@@ -251,6 +276,17 @@ for i in cut:
 print('circuits read', len({e['rel'] for e in edges}), 'edges', len(edges), 'lines from them', len(out), 'new stations', sum(not s['junction'] for s in stations_new.values()), 'tees', sum(s['junction'] for s in stations_new.values()), 'skipped', dict(skipped))
 print('model circuit km', {k: round(v) for k, v in cover.items()}, 'lines kept', len(keep), 'couplers', len(tr)); print('circuit km now', {k: round(sum(l['km'] * l['circuits'] for l in lines if l['kv'] == k and not l['hvdc'])) for k in (380, 220)}, 'lines', len(lines))
 print('stations cut off', len(cut), 'of', len(own), [(i, S[i]['name'], S[i]['kv']) for i in cut][:60]); print('largest pieces', isl.most_common(6))
+# the grid that stands in <model out> lends its numbers: a line between the same stations keeps its own
+if OUT != '-' and os.path.exists(OUT + '/data/grid/lines.geojson'):
+    was = {f['id']: f['properties'] for f in json.load(open(OUT + '/data/grid/lines.geojson', encoding='utf-8'))['features']}; key_ = lambda l: (l['from'], l['to'], l['kv'], l['transformer'])
+    for l in lines: l['keeps'] = l['id'] in was and key_(was[l['id']]) == key_(l)
+    taken = {l['id'] for l in lines if l['keeps']}; most = max(int(i[1:]) for i in was)
+    for l in sorted((l for l in lines if not l['keeps']), key=lambda l: l['id']):
+        i = next((i for i, o in was.items() if i not in taken and key_(o) == key_(l)), None)
+        if i is None and l['id'] not in was and l['id'] not in taken: i = l['id']
+        if i is None: most += 1; i = 'L%04d' % most
+        if i != l['id']: print('  number', l['id'], '->', i)
+        l['id'] = i; taken.add(i)
 pick = lambda *k: [l['id'] for l in out if any(x in l['name'] for x in k)]
 kre = next((i for i, s in allS.items() if km(s['at'], xy((9.502, 53.848))) < 1.5 and s['kv'] >= 380), None); ost = next(i for i, s in S.items() if s['name'] == 'Barsbüttel' and s['kv'] == 380)
 IDS = {'open': pick('Erdkabel Lübeck - Siems'), 'krempermarsch': [l['id'] for l in out if kre in (l['from'], l['to']) and l['km'] > 30], 'hamburg': [l['id'] for l in pickl if l['km'] > 20] if (pickl := [l for l in out if '961 (A)' in l['name'] or '962 (B)' in l['name']]) else []}

@@ -91,8 +91,8 @@ what you want to see. [CONTRIBUTING.md](CONTRIBUTING.md#propose-a-version-of-ger
 
 | Folder | What is in it |
 |---|---|
-| `data/grid` | 809 substations and junctions, 1,216 lines, cables and transformers (GeoJSON) |
-| `data/plants` | 1,422 plants and stores, every place with wind turbines, biomass by month |
+| `data/grid` | 971 substations and junctions, 1,073 lines, cables and transformers (GeoJSON) |
+| `data/plants` | 1,422 plants and stores, every place with wind turbines, biomass by month, and where each wind farm at sea lands and since when (`sea.json`) |
 | `data/places` | 10,752 municipalities: people, solar, wind, biomass, hydro and batteries, and their outlines. The 400 districts |
 | `data/corrections` | What was corrected, each with its reason and its source |
 | `data/versions` | Other versions of Germany that run beside the country as it is |
@@ -136,7 +136,8 @@ with its reason.
    at another only where none of them is near.
 2. Fetch measured power, border trade and day-ahead prices from Energy-Charts.
 3. Bring the engine's plants of 2025 to today (`src/engine.ts`): wind and sun by what was built since, the sun
-   to what reaches the public grid, biomass to what it makes in that month of the year
+   to what reaches the public grid, each state's farms at sea to those that feed in there by now
+   (`data/plants/sea.json`), biomass to what it makes in that month of the year
    (`data/plants/biomass-months.json`), and the pumped storage of the register added.
 4. Bring the load to Germany's measured curve of 2025 (`config/load-2025.json`), with the holidays and the days around
    Christmas and New Year at their real date (`src/calendar.ts`). Set from the
@@ -186,7 +187,8 @@ The weather of past hours is the newest forecast run that covers them, not a mea
   have the real sums.
 - **Not a measurement of single municipalities.** What one needs is shared from its state's load by people, so a
   town with heavy industry comes out too low.
-- Plants at sea, oil plants and "other" are on the map, but a change to them does not change the simulation.
+- Plants at sea, oil plants and "other" are on the map, but a change to them does not change the simulation. The farms
+  at sea that it runs with are in `data/plants/sea.json`.
 
 ## Commands
 

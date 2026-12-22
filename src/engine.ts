@@ -47,7 +47,7 @@ export const MODEL_KINDS: Record<string, string[]> = {
 };
 const STORES = ['pumped', 'battery'];
 /** Raise it when `putDataset`, trade.ts, plants.ts, weather.ts or calendar.ts change how the country runs: kept states and tunings of before are then left. */
-export const RULES = 9;
+export const RULES = 10;
 /** The engine's own share of each kind that runs at any price (`MUST_RUN_2025`), and the bid it holds such plant at. */
 const HELD = { lignite: 0.22, coal: 0.1, gas: 0.15 };
 const ANY_PRICE = -50;
@@ -55,6 +55,8 @@ const ANY_PRICE = -50;
 const BIOMASS = { steady: 0.9, later: 0.2 };
 /** Of the engine's sun the part that reaches the public grid, 70.9 of 90.4 TWh in 2025. The rest is used behind the meter: it is not in the measured sun, and the measured load is without it. */
 const PUBLIC_SUN = 0.784;
+/** The states with a coast, by the start of their districts' codes. */
+const SEA_STATES: Record<string, string> = { DE8: 'DE-MV', DE9: 'DE-NI', DEF: 'DE-SH' };
 /** MWh that the country's pumped storage holds: what it filled and emptied in a usual week of 2025. And what comes back of it: 8.7 of 11.6 TWh. */
 const PUMPED_MWH = 40_000;
 const PUMPED_BACK = 0.75;
@@ -81,7 +83,8 @@ function split(m: Engine, kind: string, runs: number, rest: number, as: string):
  *
  * Biomass comes down to what it makes in the month. The engine holds its whole installed
  * power ready whenever the price pays, but a biogas plant has engines for more than its gas.
- * Wind and sun grow by what was built since 2025, and the sun comes down to what reaches the public
+ * Wind and sun grow by what was built since 2025, the farms at sea stand with the state where their power
+ * lands (data/plants/sea.json), and the sun comes down to what reaches the public
  * grid, as it is measured. Pumped storage, which the engine has none of, is added from the register.
  *
  * Each state's load keeps its size beside the others', and all of them together follow the
@@ -128,8 +131,13 @@ export function putDataset(E: Engine, d: Dataset, base: Dataset, ready: Ready | 
     else for (const m of models) for (const f of m.firm) if (MODEL_KINDS[fuel].includes(f[3])) f[1] *= times;
   }
   const fleet: Record<string, number> = { pv: d.built.solar * PUBLIC_SUN, onshore: d.built.wind_onshore, offshore: d.built.wind_offshore };
+  // The farms at sea by the state where their power lands today: what was built since 2025 is nearly all off Lower Saxony.
+  const atSea = (m: Engine): number => m.weather.reduce((a: number, w: unknown[]) => a + (w[9] === 'offshore' ? (w[5] as number) : 0), 0);
+  const lands = (id: string): number => d.sea.reduce((a, x) => a + (SEA_STATES[x.district.slice(0, 3)] === id ? x.mw : 0), 0);
+  const [stood, landed] = [models.reduce((a, m) => a + atSea(m), 0), d.sea.reduce((a, x) => a + x.mw, 0)];
   for (const m of models) {
-    for (const w of m.weather) w[5] *= fleet[w[9]] ?? 1;
+    const k = atSea(m) > 0 ? ((lands(m.id) / landed) * stood) / atSea(m) : 1;
+    for (const w of m.weather) w[5] *= (fleet[w[9]] ?? 1) * (w[9] === 'offshore' ? k : 1);
     m.rooftopMW *= fleet.pv;
   }
   const was = new Map(base.plants.map((p) => [p.id, p.mw]));

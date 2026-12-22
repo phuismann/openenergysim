@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { allocation, congested } from '../src/battery-study.ts';
 import { holds, tuneWeather } from '../src/bench.ts';
 import { BRIDGE, easter, keepCalendar, WINTER } from '../src/calendar.ts';
-import { correct, FLEET, problemsOf, readBase } from '../src/dataset.ts';
+import { correct, FLEET, problemsOf, readBase, seaOf } from '../src/dataset.ts';
 import { daysIn, midnight, recordOf, type Kept } from '../src/days.ts';
 import { installedByState, landsIn, readDistricts, smallSolar } from '../src/districts.ts';
 import { fromEdm, toEdm, type EdmElement } from '../src/edm.ts';
@@ -786,9 +786,26 @@ test('wind held back counts at the price of its year, which begins in October', 
   assert.deepEqual(['2025-09-30', '2025-10-01', '2026-09-30', '2026-12-22', '2029-01-01'].map((d) => countedAt(T(`${d}T12:00Z`))), [325.8, 942.8, 942.8, 798.6, 798.6]);
 });
 
+test('a farm at sea feeds in at its substation, and one that is being built by what stands of it', () => {
+  const farms = [{ name: 'old', mw: 400, station: 'S0539' }, { name: 'new', mw: 900, station: 'S0539', from: '2026-01-01', full: '2026-04-11' }, { name: 'later', mw: 500, station: 'S2168', from: '2026-06-01', full: '2026-09-01' }];
+  const at = (day: string) => seaOf(farms, base.stations, T(`${day}T00:00Z`));
+  assert.deepEqual(at('2025-07-01'), [{ district: 'DE942', station: 'S0539', mw: 400 }]);
+  assert.deepEqual(at('2026-02-20'), [{ district: 'DE942', station: 'S0539', mw: 850 }], 'half of its hundred days');
+  assert.deepEqual(at('2026-12-15'), [{ district: 'DE942', station: 'S0539', mw: 1300 }, { district: 'DE948', station: 'S2168', mw: 500 }]);
+  assert.throws(() => seaOf([{ name: 'x', mw: 1, station: 'S9999' }], base.stations, 0), /S9999/);
+});
+
+test('Emden hangs on its two circuits of 380 kV: the 220 kV line that they replaced is gone', () => {
+  const near = new Set(base.stations.filter((s) => s.district === 'DE942').map((s) => s.id));
+  assert.deepEqual([...near].sort(), ['S0539', 'S0568', 'S0569']);
+  const out = base.lines.filter((l) => near.has(l.from) !== near.has(l.to));
+  assert.deepEqual(out.map((l) => [l.kv, l.circuits]), [[380, 2]]);
+  assert.ok(base.lines.some((l) => l.transformer && near.has(l.from) && near.has(l.to)), 'both voltages meet there');
+});
+
 test('the places that the rules of the grid name are in the data', () => {
   const { sea, spots } = gridRulesOf(base);
-  assert.equal(Object.keys(sea).length, 7);
+  assert.equal(Object.keys(sea).length, base.sea.length);
   // Each cable lands in the district that its farms are counted in, but for Nordergründe: counted in Friesland, joined in Wilhelmshaven.
   for (const [district, { node }] of Object.entries(sea)) assert.equal(base.stations[node].district, district === 'DE94A' ? 'DE945' : district);
   for (const id of ['L3383', 'L1215', 'L3739', 'L3031', 'L0238', 'L3747']) assert.ok(base.lines.some((l) => l.id === id), id);
