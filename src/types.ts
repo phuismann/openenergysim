@@ -209,7 +209,7 @@ export interface ReliefPlan {
     failing?: number;
     /**
      * who takes most off it: wind and sun held back, other plants, or trade with a neighbour; its place
-     * (a neighbour's code); MW it makes more or less in all; MW this takes off the line
+     * (a neighbour's code); MW it makes more or less in all; MW this takes off the line (with `failing`: in that failure)
      */
     by: [kind: 'held' | 'plants' | 'border', where: number | string, mw: number, off: number][];
   }[];

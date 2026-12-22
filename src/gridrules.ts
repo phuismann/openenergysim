@@ -3,7 +3,7 @@
  * allows (ampacity.ts), and what is moved for the lines keeps the grid whole if any one circuit fails (secure.ts). Here
  * too are the facts about single places that these need, each with where it can be looked up.
  *
- * The engine reads its settings from `globalThis.__rd` and `globalThis.__lineShare`; it runs one country at a time.
+ * The engine takes them as an option when a country is opened (`GRID_RULES` in its bundle says that it knows them).
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,13 +13,15 @@ import { securePlanner, type SecurePlan } from './secure.ts';
 import { YEAR_START } from './time.ts';
 import type { Dataset, Station } from './types.ts';
 
-/** Where the cables from the wind farms at sea reach the grid, by the district the engine has the farms in: Dörpen West, Diele, Emden Ost, Wilhelmshaven, Büttel, Lubmin, Bentwisch (OpenStreetMap). */
-const LANDS: Record<string, string> = { DE949: 'S0499', DE94C: 'S0317', DE942: 'S0539', DE94A: 'S0497', DEF0E: 'S0486', DE80N: 'S0494', DE80K: 'S0454' };
+/** Where the cables from the wind farms at sea reach the grid, and the farms' MW, by district: Dörpen West, Diele, Emden Ost, Wilhelmshaven, Büttel, Lubmin, Bentwisch (OpenStreetMap). */
+const LANDS: Record<string, [station: string, mw: number]> = { DE949: ['S0499', 2616], DE94C: ['S0317', 1200], DE942: ['S0539', 1600], DE94A: ['S0497', 111], DEF0E: ['S0486', 2130], DE80N: ['S0494', 1476], DE80K: ['S0454', 351] };
 /**
  * What the operators trade back for the lines, MW at most: less power from Denmark West, more from Vorarlberg's storage
  * plants. Other borders are hardly in their lists of 2024 and 2025 (netztransparenz.de, redispatch).
  */
 const TRADED_BACK: Record<string, { up: number; down: number }> = { DK1: { up: 0, down: 1100 }, AT: { up: 716, down: 0 } };
+/** The same in the engine's MW, one of which stands for `real` of the country's. */
+export const tradedBack = (real: number): Record<string, { up: number; down: number }> => Object.fromEntries(Object.entries(TRADED_BACK).map(([k, v]) => [k, { up: v.up / real, down: v.down / real }]));
 /** The line from Diele to Meeden stands behind phase shifters, which keep what flows to the Netherlands within so many MW (OpenStreetMap; how many MW is an assumption, chosen by the operators' list of 2025). */
 const HELD: Record<string, number> = { L3383: 1000 };
 /** Baltic Cable gives way when Siems-Lübeck-Hamburg/Nord gets too full, since 1994 (Bundesnetzagentur, BK6-14-130, page 4). L3031 and L0238 are its last 5 km. */
@@ -75,52 +77,61 @@ export function spotsOf(d: Dataset, root = ROOT): Spots {
   return Object.fromEntries([...sum].map(([code, kinds]) => [code, Object.fromEntries([...kinds].map(([k, nodes]) => [k, shares(nodes)]))]));
 }
 
-/** The settings of a dataset that hold for all its runs. */
+/** What the engine takes as `rules` (its src/largescale/gridrules.ts). `lineShare` and `heldAt` change while the country runs. */
+interface EngineRules {
+  lineShare: Float64Array;
+  heldAt: number;
+  onLand: number;
+  shared: boolean;
+  keepsRenewable: boolean;
+  sea: Record<string, { node: number; mw: number }>;
+  spots: Spots;
+}
+
+/** The part of the rules that a dataset sets for all its runs. */
 export interface GridRules {
   data: Dataset;
-  landing: Record<string, number>;
+  sea: EngineRules['sea'];
   spots: Spots;
 }
 
 export function gridRulesOf(data: Dataset): GridRules {
-  const landing = Object.fromEntries(
-    Object.entries(LANDS).map(([district, id]) => {
-      const i = data.stations.findIndex((s) => s.id === id);
-      if (i < 0) throw new Error(`the substation ${id}, where power from the sea lands, is not in the data`);
-      return [district, i];
+  const sea = Object.fromEntries(
+    Object.entries(LANDS).map(([district, [id, mw]]) => {
+      const node = data.stations.findIndex((s) => s.id === id);
+      if (node < 0) throw new Error(`the substation ${id}, where power from the sea lands, is not in the data`);
+      return [district, { node, mw }];
     })
   );
-  return { data, landing, spots: spotsOf(data) };
+  return { data, sea, spots: spotsOf(data) };
 }
 
+/** The rules for one country, to open it with. */
+export const engineRules = ({ data, sea, spots }: GridRules): EngineRules => ({ lineShare: new Float64Array(data.lines.length).fill(1), heldAt: 0, onLand: ON_LAND, shared: true, keepsRenewable: true, sea, spots });
+
 /**
- * Put the rules on a country that was just opened. `real`: how many MW of the country one of the engine's stands for.
+ * Run a country that was just opened with `rules` by them. `real`: how many MW of the country one of the engine's stands for.
  * `quick`: for the days that only run in: the engine's own plan at 70 percent, which is many times faster.
  */
-export function installGridRules(co: Engine, era: Engine, rules: GridRules, real: number, shift: number, lagMin: number, quick: boolean): void {
-  const { data, landing, spots } = rules;
-  const g = globalThis as Engine;
-  const set = { split: true, ee: 0, land: ON_LAND, share: 1, green: 1, landing, spots, borders: Object.fromEntries(Object.entries(TRADED_BACK).map(([k, v]) => [k, { up: v.up / real, down: v.down / real }])) };
+export function installGridRules(co: Engine, era: Engine, data: Dataset, rules: EngineRules, real: number, shift: number, lagMin: number, quick: boolean): void {
   const carries = lineShares(era, data.lines, NO_LIMIT);
-  const share = carries(co.clock);
+  const weather = (): void => rules.lineShare.set(carries(co.clock));
+  weather();
   const at = new Map(data.lines.map((l, i) => [l.id, i]));
   const r = co.redispatcher;
   const own = r.plan.bind(r);
   const secure = quick
     ? null
     : securePlanner(r.grid, {
-        most: (line) => (FOR_MINUTES * share[line] * r.grid.lines[line].mva) / real,
+        most: (line) => (FOR_MINUTES * rules.lineShare[line] * r.grid.lines[line].mva) / real,
         held: Object.entries(HELD).flatMap(([id, mw]): [number, number][] => (at.has(id) ? [[at.get(id)!, mw / real]] : [])),
         gives: at.has(GIVES.cable) ? { cable: at.get(GIVES.cable)!, lines: GIVES.lines.flatMap((id) => (at.has(id) ? [at.get(id)!] : [])) } : null,
       });
   r.plan = (levers: Engine[], flow: Float64Array, limitOf: (line: number) => number): SecurePlan => {
-    carries(co.clock);
-    set.ee = countedAt(YEAR_START + (co.clock - lagMin) * 60 + shift);
+    weather();
+    rules.heldAt = countedAt(YEAR_START + (co.clock - lagMin) * 60 + shift);
     if (!secure) return own(levers, flow, limitOf);
     co.borderLimits(levers);
     return secure(levers, flow);
   };
-  // Read at every step of this country, and of no other: the one opened last runs.
-  g.__rd = set;
-  g.__lineShare = share;
 }

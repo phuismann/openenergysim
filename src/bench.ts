@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { engineFile, engineVersion, loadEngine, putDataset, ROOT, RULES, type Engine } from './engine.ts';
 import { keepCalendar } from './calendar.ts';
-import { gridRulesOf, installGridRules, type GridRules } from './gridrules.ts';
+import { engineRules, gridRulesOf, installGridRules, tradedBack, type GridRules } from './gridrules.ts';
 import { LINES_EVERY } from './lines.ts';
 import { steerLinks } from './links.ts';
 import { CACHE, readJson, writeWhole } from './net.ts';
@@ -40,6 +40,11 @@ export interface Conditions {
 }
 
 export const windConfig = (): WindConfig => JSON.parse(readFileSync(join(ROOT, 'config', 'wind.json'), 'utf8'));
+/**
+ * How long a new country runs before its first day. Its stores are all that it remembers: started 14, 28 or 56 days
+ * before 14 December 2026, the week after came out the same to the last digit.
+ */
+const RUN_IN = 28 * DAY;
 const stateKey = (dataset: string, shift: number) => `${engineVersion().replace('+', '-')}_r${RULES}_${dataset}_${shift / DAY}_`;
 
 export class Bench {
@@ -147,7 +152,9 @@ export class Bench {
   /** `runningIn`: the days before the ones asked for. The plants of now can be too few for a colder week of the year; the country as shown may not run short. */
   private open(json: string | null, shift: number, runningIn = false): Engine {
     const saved=json===null?null:JSON.parse(json);
-    const options={ couplingMinutes:15 };
+    const rules = engineRules(this.grid!);
+    const real = 1 / this.E.NATIONAL_SCALE;
+    const options={ couplingMinutes:15, rules };
     const co = saved === null ? this.E.foundCampaign(this.E.GERMANY,options) : this.E.campaignOf(this.E.GERMANY,saved,options);
     if (!co) throw new Error('the kept state does not open');
     keepCalendar(co, shift);
@@ -156,29 +163,38 @@ export class Bench {
     attachStorage(co,this.E.MODELS_2025,saved);
     nationalMarket(co, this.E.NATIONAL_SCALE, this.agreed, {
       depth: this.borderDepth,
+      back: tradedBack(real),
       mayRunShort: this.version || runningIn,
       ...(this.answersToHub ? { hub: this.hub } : this.version ? { today: this.today } : { keep: this.today }),
     });
-    installGridRules(co, this.era, this.grid!, 1 / this.E.NATIONAL_SCALE, shift, this.E.UTC_LAG_MIN, runningIn);
+    installGridRules(co, this.era, this.grid!.data, rules, real, shift, this.E.UTC_LAG_MIN, runningIn);
     steerLinks(co);
     return co;
   }
 
   /**
    * The country as it stands at `at`, as a string: kept from before, or stepped on from the
-   * latest kept state before it, or from 1 January (under a minute). Set the conditions first.
+   * latest kept state before it, or run in anew (half a minute). Set the conditions first.
    */
   stateAt(at: number, shift: number, dataset: string): string {
     const file = (t: number) => join(STATES, `${stateKey(dataset, shift)}${iso(t).slice(0, 10)}.json`);
     if (existsSync(file(at))) return readFileSync(file(at), 'utf8');
     let co: Engine = null;
     for (let t = at - DAY; t >= at - 8 * DAY && !co; t -= DAY) if (existsSync(file(t))) co = this.open(readFileSync(file(t), 'utf8'), shift, true);
-    co ??= this.open(null, shift, true);
+    co ??= this.open(this.fresh(this.minute(at - RUN_IN, shift)), shift, true);
     const end = this.minute(at, shift);
     while (co.clock < end) co.step(15);
     const json = this.E.campaignToJson(co);
     writeWhole(file(at), json);
     return json;
+  }
+
+  /** A new country whose clock stands at this minute of the engine's year; null for one on 1 January. */
+  private fresh(clock: number): string | null {
+    if (clock <= 0) return null;
+    const saved = JSON.parse(this.E.campaignToJson(this.E.foundCampaign(this.E.GERMANY, { couplingMinutes: 15 })));
+    for (const s of saved.states) s.model.clock = clock;
+    return JSON.stringify(saved);
   }
 
   /** Days with a kept state for this dataset, oldest first. */

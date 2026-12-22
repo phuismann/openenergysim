@@ -203,7 +203,7 @@ These need the engine:
 
 | Command | What it does |
 |---|---|
-| `npm run engine -- --src=<a Powerstate checkout that has src/largescale>` | Bundle the engine into `engine/dist`, which is git-ignored. |
+| `npm run engine -- --src=<a Powerstate checkout that has src/largescale/gridrules.ts>` | Bundle the engine into `engine/dist`, which is git-ignored. |
 | `npm run run` | Fetch, simulate, compare, write `out/`. The first run takes about seven minutes, because the price source allows two calls a minute. Later ones take seconds. `-- --offline` uses the cache, `-- --back=31` fills in the last 31 days of `days.json` with what was measured. |
 | `npm run serve` | Give the page on this computer its files at `http://localhost:4180`. |
 | `npm run check -- <file>` | Run the same days with and without one correction and print both errors. |

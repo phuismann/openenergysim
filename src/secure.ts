@@ -66,8 +66,11 @@ export interface SecurePlan {
   moved: number;
   cost: number;
   residual: { lines: number; mw: number };
-  /** the lines that would be over a limit without the plan, and how full the worst failure would make them, 1 for just full */
-  starts: [line: number, full: number][];
+  /**
+   * the lines that would be over a limit without the plan, how full the worst failure would make them, 1 for just full,
+   * and the MW that each lever puts on them in that failure for each MW it makes
+   */
+  starts: { line: number; full: number; felt: Float64Array }[];
   /** who makes less, who makes more in its place, and how much */
   swaps: { from: number; to: number; mw: number }[];
   /** the lines that are switched off */
@@ -329,13 +332,27 @@ export function securePlanner(grid: Engine, rules: Rules): (levers: Engine[], fl
     };
     for (let l = 0; l < n; l++) add(l, -1);
     watch(0.8);
-    const starts = new Map<number, number>();
-    for (let c = 0; c < cl.length; c++) {
-      const r = Math.abs(value(c)) / limit[c];
-      if (r > 1.005 && r > (starts.get(cl[c]) ?? 0)) starts.set(cl[c], r);
-    }
-
     const count = levers.length;
+    /** What a limit feels of a MW of each lever: of the line, and of what it takes over from the one that fails. */
+    const feels = (c: number): Float64Array => {
+      const g = new Float64Array(count);
+      const A = rows[cl[c]];
+      const other = cm[c] < 0 ? null : rows[cm[c]];
+      const d = cd[c];
+      for (let z = 0; z < count; z++) {
+        let q = 0;
+        for (const { node, w } of packOf(levers[z])) q += w * (A[node] + (other ? d * other[node] : 0));
+        g[z] = q;
+      }
+      return g;
+    };
+    const worstOf = new Map<number, { c: number; full: number }>();
+    for (let c = 0; c < cl.length; c++) {
+      const full = Math.abs(value(c)) / limit[c];
+      if (full > 1.005 && full > (worstOf.get(cl[c])?.full ?? 0)) worstOf.set(cl[c], { c, full });
+    }
+    const starts = [...worstOf].map(([l, { c, full }]) => ({ line: ac[l], full, felt: feels(c).map((x) => x * Math.sign(value(c))) }));
+
     const up = Float64Array.from(levers, (l) => Math.max(0, l.up));
     const down = Float64Array.from(levers, (l) => Math.max(0, l.down));
     const delta = new Float64Array(count);
@@ -384,15 +401,7 @@ export function securePlanner(grid: Engine, rules: Rules): (levers: Engine[], fl
         const id = l * (n + 1) + (m < 0 ? n : m);
         let by = felt.get(id);
         if (!by) {
-          const g = new Float64Array(count);
-          const A = rows[l];
-          const other = m < 0 ? null : rows[m];
-          const d = cd[worst];
-          for (let z = 0; z < count; z++) {
-            let q = 0;
-            for (const { node, w } of packOf(levers[z])) q += w * (A[node] + (other ? d * other[node] : 0));
-            g[z] = q;
-          }
+          const g = feels(worst);
           felt.set(id, (by = { g, order: Int32Array.from({ length: count }, (_, z) => z).sort((a, b) => g[b] - g[a]) }));
         }
         const { g, order } = by;
@@ -458,7 +467,7 @@ export function securePlanner(grid: Engine, rules: Rules): (levers: Engine[], fl
       moved,
       cost,
       residual: { lines: 0, mw: 0 },
-      starts: [...starts].map(([i, full]) => [ac[i], full]),
+      starts,
       swaps: [...swaps].map(([key, mw]) => ({ from: Math.floor(key / count), to: key % count, mw })),
       off: off.map((q) => ac[q]),
     };

@@ -16,8 +16,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const local = join(here, 'local.json');
 const given = process.argv.find((a) => a.startsWith('--src='))?.slice(6) ?? process.env.POWERSTATE_SRC;
 const src = given ? resolve(given) : existsSync(local) ? JSON.parse(readFileSync(local, 'utf8')).src : '';
-if (!src || !existsSync(join(src, 'src/largescale/coordinator.ts'))) {
-  console.error('No engine source. Run: npm run engine -- --src=<a Powerstate checkout that has src/largescale>');
+if (!src || !existsSync(join(src, 'src/largescale/gridrules.ts'))) {
+  console.error('No engine source. Run: npm run engine -- --src=<a Powerstate checkout that has src/largescale/gridrules.ts>');
   process.exit(1);
 }
 writeFileSync(local, JSON.stringify({ src }, null, 2));
@@ -35,6 +35,7 @@ await build({
       export { MODELS_2025 } from './src/largescale/models2025.gen.ts';
       export { GRID_DATA } from './src/largescale/grid.gen.ts';
       export { NationalGrid } from './src/largescale/grid.ts';
+      export { GRID_RULES } from './src/largescale/gridrules.ts';
       export { vreOf } from './src/largescale/reduced.ts';
       export { projectLcc, unprojectLcc } from './src/largescale/geo.ts';
     `,

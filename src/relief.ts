@@ -7,6 +7,7 @@
  */
 import type { Engine } from './engine.ts';
 import { BORDERS } from './measured.ts';
+import type { SecurePlan } from './secure.ts';
 import type { District, Line, Relief, ReliefPlan } from './types.ts';
 
 /** Snapshot interval. Each plan is sampled from the last quarter of its labelled hour. */
@@ -22,7 +23,7 @@ interface Plan {
   keys: string[];
   /** MW each makes more, or less */
   mw: number[];
-  /** each line over its limit without the plan: its place in the dataset, MW on it, and what it feels of a MW of each lever */
+  /** each line over its limit without the plan: its place in the dataset, MW on it, and what it feels of a MW of each lever; with `failing`, in its worst failure */
   over: { line: number; mw: number; felt: Float64Array; failing?: number }[];
   /** MW that one lever makes less and another more in its place */
   swaps: { from: number; to: number; mw: number }[];
@@ -72,13 +73,13 @@ export class ReliefWatch {
       const change = Array.from(out.delta as Float64Array, (v) => v * real);
       // The plan of secure.ts writes its own pairs down, and names the lines that a failure would make too full.
       const swaps: Plan['swaps'] = out.swaps ? out.swaps.map((s: Plan['swaps'][number]) => ({ ...s, mw: s.mw * real })) : pair(change, tried);
-      const failing = out.starts ? new Map<number, number>(out.starts) : null;
       const over: Plan['over'] = [];
-      r.lines.forEach((line: number, k: number) => {
-        if (failing ? !failing.has(line) : Math.abs(before[line]) < limitOf(line) * 1.005) return;
+      if (out.starts) for (const { line, full, felt } of out.starts as SecurePlan['starts']) over.push({ line, mw: Math.abs(before[line]) * real, felt, failing: full });
+      else r.lines.forEach((line: number, k: number) => {
+        if (Math.abs(before[line]) < limitOf(line) * 1.005) return;
         const felt = new Float64Array(levers.length);
         r.feel(levers, k, felt);
-        over.push({ line, mw: before[line] * real, felt, ...(failing ? { failing: failing.get(line)! } : {}) });
+        over.push({ line, mw: before[line] * real, felt });
       });
       this.plan = { keys: levers.map((l) => l.key.replace('~sea', '')), mw: change, over, swaps };
       return out;
@@ -169,13 +170,11 @@ export class ReliefWatch {
     });
     out.moved = [...moved].filter(([, mw]) => Math.abs(mw) >= LEAST).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).flatMap(([at, mw]) => [at, Math.round(mw)]);
     out.borders = Object.fromEntries([...borders].filter(([, mw]) => Math.abs(mw) >= LEAST).map(([id, mw]) => [id, Math.round(mw)]));
-    const swaps = new Map<string, ReliefPlan['swaps'][number]>();
-    for (const { from, to, mw } of plan.swaps) {
-      const key = [...who[from], ...who[to]].join('|');
-      const was = swaps.get(key)?.[4] ?? 0;
-      swaps.set(key, [...who[from], ...who[to], was + mw] as ReliefPlan['swaps'][number]);
-    }
-    out.swaps = [...swaps.values()].map((x): ReliefPlan['swaps'][number] => [x[0], x[1], x[2], x[3], Math.round(x[4])]).filter((x) => x[4] >= LEAST).sort((a, b) => b[4] - a[4]);
+    const at = new Map(who.map((w) => [w.join('|'), w]));
+    out.swaps = joined(plan.swaps.map(({ from, to, mw }) => ({ from: who[from].join('|'), to: who[to].join('|'), mw })))
+      .map(({ from, to, mw }): ReliefPlan['swaps'][number] => [...at.get(from)!, ...at.get(to)!, Math.round(mw)])
+      .filter((x) => x[4] >= LEAST)
+      .sort((a, b) => b[4] - a[4]);
     for (const { line, mw, felt, failing } of plan.over) {
       const at = order.get(line);
       if (at === undefined) continue;
@@ -232,6 +231,38 @@ export function share(held: number, asked: number[], could: number[]): number[] 
     for (let i = 0; i < cuts.length; i++) cuts[i] = Math.min(could[i], cuts[i] + part * room[i]);
   }
   return cuts;
+}
+
+/**
+ * The same swaps with nobody on both sides. A plan is made in rounds: one round lets a plant make more, and a later
+ * one lets it make less for another line. What only goes through a place is written from its first to its last end.
+ */
+export function joined(swaps: { from: string; to: string; mw: number }[]): { from: string; to: string; mw: number }[] {
+  const out = new Map<string, Map<string, number>>();
+  const add = (from: string, to: string, mw: number) => {
+    if (from === to || !(mw > 0)) return;
+    const row = out.get(from) ?? out.set(from, new Map()).get(from)!;
+    row.set(to, (row.get(to) ?? 0) + mw);
+  };
+  for (const s of swaps) add(s.from, s.to, s.mw);
+  for (const place of [...out.keys()]) {
+    const less = [...out].flatMap(([from, row]) => (row.has(place) ? [{ from, mw: row.get(place)! }] : [])).sort((a, b) => b.mw - a.mw);
+    const more = [...out.get(place)!].map(([to, mw]) => ({ to, mw })).sort((a, b) => b.mw - a.mw);
+    if (!less.length) continue;
+    for (const { from } of less) out.get(from)!.delete(place);
+    out.delete(place);
+    for (let i = 0, j = 0; i < less.length || j < more.length; ) {
+      if (j >= more.length) add(less[i].from, place, less[i++].mw);
+      else if (i >= less.length) add(place, more[j].to, more[j++].mw);
+      else {
+        const mw = Math.min(less[i].mw, more[j].mw);
+        add(less[i].from, more[j].to, mw);
+        if (!((less[i].mw -= mw) > 1e-9)) i++;
+        if (!((more[j].mw -= mw) > 1e-9)) j++;
+      }
+    }
+  }
+  return [...out].flatMap(([from, row]) => [...row].map(([to, mw]) => ({ from, to, mw })));
 }
 
 /**

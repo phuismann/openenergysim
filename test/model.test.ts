@@ -17,13 +17,13 @@ import { placesFiles, readOutlines } from '../src/places.ts';
 import { store, deliver, orders } from '../src/storage.ts';
 import { dayPrices, PARTS, WIDE } from '../src/plants.ts';
 import { calledFor, paysFrom, readyOf } from '../src/ready.ts';
-import { pair, ReliefWatch, share } from '../src/relief.ts';
+import { joined, pair, ReliefWatch, share } from '../src/relief.ts';
 import { regional, regionOf } from '../src/ampacity.ts';
 import { countedAt, gridRulesOf } from '../src/gridrules.ts';
 import { securePlanner, type Rules } from '../src/secure.ts';
 import { DAY, H, hourOf2025, layWindow, YEAR_START } from '../src/time.ts';
 import { agreedTrade, exchange, lastKnown, settle, sells, forecast, outlook, type Neighbour, type Offer } from '../src/trade.ts';
-import { SERIES, type Correction, type District, type Plant, type SeriesKey } from '../src/types.ts';
+import { SERIES, type Correction, type District, type Line, type Plant, type SeriesKey } from '../src/types.ts';
 import { plantOf } from '../src/units.ts';
 import { problemsOfVersion, readVersions, versionOf } from '../src/versions.ts';
 import { mapWind, Sky, windAloft, type ForecastRun, type Three, type WindConfig } from '../src/weather.ts';
@@ -325,6 +325,31 @@ test('every plant has its district, and what stands in the states adds up to the
   const roofs = smallSolar(root, districts.rows, parks).reduce((a, v) => a + v, 0);
   assert.ok(Math.abs(roofs + parks.reduce((a, p) => a + p[1], 0) - sum('solar')) < sum('solar') * 0.01, 'roofs and parks together are all solar');
   assert.deepEqual([landsIn({ lon: 13.2, lat: 55 }), landsIn({ lon: 7.7, lat: 54.5 }), landsIn({ lon: 6.3, lat: 54.4 })], ['DE-MV', 'DE-SH', 'DE-NI']);
+});
+
+test('nobody makes less and more in one plan: what only goes through a place is written from end to end', () => {
+  const net = (list: { from: string; to: string; mw: number }[]) => {
+    const sum: Record<string, number> = {};
+    for (const { from, to, mw } of list) {
+      sum[from] = (sum[from] ?? 0) - mw;
+      sum[to] = (sum[to] ?? 0) + mw;
+    }
+    return Object.fromEntries(Object.entries(sum).filter(([, mw]) => Math.abs(mw) > 1e-6).sort(([a], [b]) => a.localeCompare(b)).map(([k, mw]) => [k, Math.round(mw * 1e6) / 1e6]));
+  };
+  // A farm makes less for a plant, which makes less for two others: the plant keeps 100 of 1,000 MW.
+  const chain = [{ from: 'farm', to: 'plant', mw: 1000 }, { from: 'plant', to: 'south', mw: 600 }, { from: 'plant', to: 'border', mw: 300 }];
+  assert.deepEqual(joined(chain), [{ from: 'farm', to: 'south', mw: 600 }, { from: 'farm', to: 'border', mw: 300 }, { from: 'farm', to: 'plant', mw: 100 }]);
+  assert.deepEqual(joined([{ from: 'a', to: 'b', mw: 5 }, { from: 'b', to: 'a', mw: 5 }]), [], 'there and back is nothing');
+  // Any number of rounds: everybody ends with what they had, and on one side only.
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let round = 0; round < 50; round++) {
+    const list = Array.from({ length: 30 }, () => ({ from: `p${Math.floor(random() * 9)}`, to: `p${Math.floor(random() * 9)}`, mw: Math.ceil(random() * 100) }));
+    const out = joined(list);
+    assert.deepEqual(net(out), net(list));
+    const less = new Set(out.map((s) => s.from));
+    assert.ok(out.every((s) => s.mw > 0 && !less.has(s.to)), 'on one side only');
+  }
 });
 
 test('what a state holds back is shared out whole: first as the lines ask, the rest by what is left', () => {
@@ -720,9 +745,23 @@ test('wind is held back until the grid stands without any one line, and no furth
   assert.ok(Math.abs(plan.delta[0] + 50) < 0.5 && Math.abs(plan.delta[1] - 50) < 0.5, `${plan.delta}`);
   assert.ok(Math.abs(flow[0] - 100) < 0.5 && Math.abs(flow[1] - 50) < 0.5);
   assert.deepEqual(plan.swaps.map((s) => [s.from, s.to, Math.round(s.mw)]), [[0, 1, 50]]);
-  assert.ok(plan.starts.every(([, full]) => Math.abs(full - 200 / 150) < 1e-6) && plan.starts.length === 3);
+  assert.ok(plan.starts.every(({ full }) => Math.abs(full - 200 / 150) < 1e-6) && plan.starts.length === 3);
   const calm = securePlanner(grid, RULES_OF(200))(levers, Float64Array.from([400 / 3, 200 / 3, -200 / 3, 0]));
   assert.ok(calm.delta.every((v) => v === 0) && !calm.starts.length);
+});
+
+test('the file says which lines a cut is for, how full a failure would make them and what helps', () => {
+  const { grid, levers } = triangle();
+  const co = { redispatcher: { plan: securePlanner(grid, RULES_OF(150)), column() {}, lines: [] }, zones: { vreShares: () => ({ ids: ['A'], wind: [1], pv: [0] }) }, regions: [] };
+  const districts: District[] = [['A', 'Here', 0, 0, ['A']], ['B', 'There', 1, 1, ['B']]];
+  const watch = new ReliefWatch(co, 1, grid.lines as unknown as Line[], districts, () => ({ onshore: 200, offshore: 0, pv: 0, rooftop: 0 }));
+  co.redispatcher.plan(levers, Float64Array.from([400 / 3, 200 / 3, -200 / 3, 0]));
+  watch.step(0);
+  const [{ lines, swaps }] = watch.pack(1, [0, 1, 2]).plans;
+  assert.equal(swaps.length, 1);
+  assert.deepEqual(lines.map((l) => [l.line, l.without, l.failing]), [[0, 133, 133], [1, 67, 133], [2, 67, 133]]);
+  // In the failure all of it goes one way: the 50 MW moved from one end to the other are 50 less on the line.
+  for (const l of lines) assert.ok(Math.abs(l.by.reduce((a, b) => a + b[3], 0) - 50) <= 1, JSON.stringify(l.by));
 });
 
 test('a cable that gives way by itself saves wind, and only on the lines it is known for', () => {
@@ -748,8 +787,10 @@ test('wind held back counts at the price of its year, which begins in October', 
 });
 
 test('the places that the rules of the grid name are in the data', () => {
-  const { landing, spots } = gridRulesOf(base);
-  assert.deepEqual(Object.values(landing).map((i) => base.stations[i].name.split(' ')[0]).includes('Lubmin') || Object.keys(landing).length === 7, true);
+  const { sea, spots } = gridRulesOf(base);
+  assert.equal(Object.keys(sea).length, 7);
+  // Each cable lands in the district that its farms are counted in, but for Nordergründe: counted in Friesland, joined in Wilhelmshaven.
+  for (const [district, { node }] of Object.entries(sea)) assert.equal(base.stations[node].district, district === 'DE94A' ? 'DE945' : district);
   for (const id of ['L3383', 'L1215', 'L3739', 'L3031', 'L0238', 'L3747']) assert.ok(base.lines.some((l) => l.id === id), id);
   for (const kinds of Object.values(spots)) for (const nodes of Object.values(kinds)) assert.ok(Math.abs(nodes.reduce((a, x) => a + x.w, 0) - 1) < 1e-9);
 });

@@ -7,7 +7,7 @@
  *   npm run run -- --back=31  also fill in the last 31 days of days.json with what was measured (about 20 minutes)
  *
  * Meant to be started every quarter of an hour. It keeps the country's state by day, so a run is
- * seconds; the first on a new dataset founds the country on 1 January and takes about a minute.
+ * seconds; the first on a new dataset or engine runs the country in anew and takes a few minutes.
  * Once an hour the other versions of the country are run beside it (versions.ts).
  */
 import { join } from 'node:path';
@@ -30,7 +30,7 @@ import { versionsFile } from './versions.ts';
 import { forecastRuns } from './weather.ts';
 
 const CREDITS = [
-  'Grid: © OpenStreetMap contributors (ODbL 1.0), through PyPSA-Eur',
+  'Grid: © OpenStreetMap contributors (ODbL 1.0), in part through PyPSA-Eur',
   'Plants: Marktstammdatenregister, © Bundesnetzagentur (dl-de/by-2-0)',
   'Weather: Deutscher Wetterdienst; ERA5, Copernicus Climate Change Service',
   'Measured: Energy-Charts (CC BY 4.0); prices Bundesnetzagentur | SMARD.de',

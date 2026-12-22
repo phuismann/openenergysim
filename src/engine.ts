@@ -25,6 +25,8 @@ export async function loadEngine(): Promise<Engine> {
   const file = join(DIST, 'engine.mjs');
   if (!existsSync(file)) throw new Error('The engine is not built. Run: npm run engine -- --src=<Powerstate checkout>');
   loaded = await import(pathToFileURL(file).href);
+  // An older engine would leave out the rules of src/gridrules.ts without a word.
+  if (loaded.GRID_RULES !== 1) throw new Error('This engine does not know the rules of src/gridrules.ts. Build it again: npm run engine -- --src=<Powerstate checkout>');
   pristine = structuredClone(loaded.MODELS_2025);
   return loaded;
 }

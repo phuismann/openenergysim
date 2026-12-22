@@ -35,9 +35,10 @@ New fields may be added without raising it.
   - `plans`: one every `everyHours`, sampled in the last quarter of that hour. `lines` are those that would be over `secure`
     without the plan, how full they would be, and who takes most off them. From `rules` 9 on they are those that would be over
     what they may carry if one circuit of the grid failed: `failing` is how full the worst failure would make each, in percent of
-    what it may carry in the weather of the hour, and `without` is the load before any failure, in percent of its rating. `swaps` says who makes less and who makes
-    as many MW more in its place: `held` (wind and sun), `plants` or `border` (trade with a neighbour). `moved` and
-    `borders` are the sums by place and by neighbour.
+    what it may carry in the weather of the hour, `without` is the load before any failure, in percent of its rating, and what
+    is taken off a line is taken off it in that failure. `swaps` says who makes less and who makes
+    as many MW more in its place: `held` (wind and sun), `plants` or `border` (trade with a neighbour). From `rules` 9 on
+    nobody is on both sides in one plan. `moved` and `borders` are the sums by place and by neighbour.
   - The grid has 220 and 380 kV only, so a bottleneck in a smaller line is not in it.
 - `sky`: the wind at 100 m, the cloud, the rain and the sunlight the run was made under, as base64 bytes (`SkyFrames` in
   `src/types.ts`). The wind is the model's input, so it carries the tuned wind factor. The sunlight is the forecast's own.

@@ -210,10 +210,12 @@ export interface Trading {
   /** and another version of it reads that */
   today?: Today;
   depth?: number;
+  /** the neighbours that trade back for full lines, and how far; by default all of them, by a part of their border */
+  back?: Record<string,{up:number;down:number}>;
   mayRunShort?: boolean;
 }
 
-export function nationalMarket(co:Engine,scale:number,agreed:Agreed,{hub,keep,today,depth=DEPTH,mayRunShort=false}:Trading={}):void {
+export function nationalMarket(co:Engine,scale:number,agreed:Agreed,{hub,keep,today,back,depth=DEPTH,mayRunShort=false}:Trading={}):void {
   const market = co.market;
   const { net, neighbourDefs: abroad, branches } = market;
   const states: number = market.regionCount;
@@ -288,15 +290,13 @@ export function nationalMarket(co:Engine,scale:number,agreed:Agreed,{hub,keep,to
   const control = co.redispatcher;
   const plan = control.plan.bind(control);
   const ids=new Map<string,number>(abroad.map((n:Engine,i:number)=>[n.id,i]));
-  // Only some neighbours take part, each one way and up to so many MW (gridrules.ts).
   co.borderLimits=(levers:Engine[])=>{
-    const only=(globalThis as Engine).__rd?.borders as Record<string,{up:number;down:number}>|undefined;
     for(const l of levers){
       const i=ids.get(l.key);
       if(i===undefined)continue;
       const n=latest[i], mw=co.clearing.trade[i];
-      l.up=Math.max(0,Math.min(only?only[l.key]?.up??0:FOR_LINES*n.cap,n.cap-mw));
-      l.down=Math.max(0,Math.min(only?only[l.key]?.down??0:FOR_LINES*n.cap,n.cap+mw));
+      l.up=Math.max(0,Math.min(back?back[l.key]?.up??0:FOR_LINES*n.cap,n.cap-mw));
+      l.down=Math.max(0,Math.min(back?back[l.key]?.down??0:FOR_LINES*n.cap,n.cap+mw));
     }
   };
   control.plan=(levers:Engine[],...rest:unknown[])=>{ co.borderLimits(levers); return plan(levers,...rest); };

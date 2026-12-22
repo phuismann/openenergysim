@@ -93,7 +93,7 @@ export function toEdm(d: Dataset): EdmElement {
     extra: {
       version: d.version,
       units: 'capacity in MW for plants and MVA for lines, all circuits together; reactance per unit of 100 MVA',
-      licence: 'grid: ODbL 1.0, © OpenStreetMap contributors, through PyPSA-Eur; plants and wind farms: dl-de/by-2-0, Marktstammdatenregister, © Bundesnetzagentur',
+      licence: 'grid: ODbL 1.0, © OpenStreetMap contributors, in part through PyPSA-Eur; plants and wind farms: dl-de/by-2-0, Marktstammdatenregister, © Bundesnetzagentur',
     },
     members: [
       { __type__: 'SubNetwork', id: idOf('grid'), name: 'Transmission grid', members: grid },
