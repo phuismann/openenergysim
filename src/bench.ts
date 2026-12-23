@@ -12,7 +12,7 @@ import { spreadPlants, biogasByDay } from './plants.ts';
 import { DAY, H, hourOf2025, iso, YEAR_START } from './time.ts';
 import type { Ready } from './ready.ts';
 import { ReliefWatch } from './relief.ts';
-import { agreedTrade, lastKnown, nationalMarket, DEPTH, type Agreed, type Today } from './trade.ts';
+import { agreedTrade, lastKnown, nationalMarket, DEPTH, type Agreed, type Expected, type Today } from './trade.ts';
 import { attachStorage } from './storage.ts';
 import { SOURCES, type Dataset, type District, type Line, type SeriesKey, type SkyFrames, type Source } from './types.ts';
 import { Sky, type ForecastRun, type WindConfig } from './weather.ts';
@@ -66,8 +66,9 @@ export class Bench {
   /** for the battery study: both of its cases answer to Germany's published price, which the map's runs never read */
   answersToHub = false;
   private ready: Ready | null = null;
-  /** what the country as it is paid; its other versions trade by it */
+  /** what the country as it is paid, and the trade it expected where none is agreed yet; its other versions trade by both */
   private today: Today = new Map();
+  private expected: Expected = new Map();
   private luxembourg: Hourly = new Map();
 
   private constructor(E: Engine) {
@@ -117,9 +118,9 @@ export class Bench {
     return this.sky.frames(from, hours, shift);
   }
 
-  /** The neighbours' real day-ahead prices, and what was agreed to trade with them. An hour not known yet repeats the day before. */
+  /** The neighbours' real day-ahead prices, and what was agreed to trade with them. A price not known yet repeats the day before; trade.ts moves it. */
   setMarkets(m: Measured, shift: number, from: number, to: number): void {
-    this.agreed = agreedTrade(this.E, m, shift, from, to + DAY);
+    this.agreed = agreedTrade(this.E, m, shift);
     this.luxembourg = m.luxembourg;
     const series=m.prices['DE-LU'];
     const known=[...(series??new Map<number,number>())].sort((a,b)=>a[0]-b[0]);
@@ -161,7 +162,10 @@ export class Bench {
     spreadPlants(co, { lignite: this.ready?.lignitePays ?? null, coal: this.ready?.coalPays ?? null });
     biogasByDay(co, this.dap);
     attachStorage(co,this.E.MODELS_2025,saved);
+    if (!this.version) this.expected = new Map();
     nationalMarket(co, this.E.NATIONAL_SCALE, this.agreed, {
+      vreOf: this.E.vreOf,
+      expected: this.expected,
       depth: this.borderDepth,
       back: tradedBack(real),
       mayRunShort: this.version || runningIn,

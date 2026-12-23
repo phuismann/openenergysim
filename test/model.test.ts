@@ -22,7 +22,7 @@ import { regional, regionOf } from '../src/ampacity.ts';
 import { countedAt, gridRulesOf } from '../src/gridrules.ts';
 import { securePlanner, type Rules } from '../src/secure.ts';
 import { DAY, H, hourOf2025, layWindow, YEAR_START } from '../src/time.ts';
-import { agreedTrade, exchange, lastKnown, settle, sells, forecast, outlook, type Neighbour, type Offer } from '../src/trade.ts';
+import { agreedTrade, exchange, lastKnown, nationalMarket, settle, sells, forecast, outlook, priceIn, tradeIn, type Neighbour, type Offer } from '../src/trade.ts';
 import { SERIES, type Correction, type District, type Line, type Plant, type SeriesKey } from '../src/types.ts';
 import { plantOf } from '../src/units.ts';
 import { problemsOfVersion, readVersions, versionOf } from '../src/versions.ts';
@@ -229,19 +229,67 @@ test('a nought of the source is a gap, but a cable may stand still', () => {
   assert.deepEqual([...alone.Austria.keys()], hours.slice(0, 2), 'the next day is not there before it is told');
 });
 
-test('an hour that was not agreed yet repeats the day before, and Denmark is two zones', () => {
+test('what was agreed is laid on the hours of the engine, and Denmark is two zones', () => {
   const [from, shift] = [T('2026-12-15T00:00Z'), 364 * DAY];
   // The engine's year by whole hours: enough to see what is laid where.
   const E = { campaignHoursOf: (at: number[], mw: number[]) => { const out = new Float64Array(8760).fill(NaN); at.forEach((t, i) => (out[hourOf2025(t, 0)] = mw[i])); return out; } };
   const DK: Hourly = new Map(Array.from({ length: 30 }, (_, i) => [from + i * H, 900 + i]));
-  const laid = agreedTrade(E, { borders: { DK } }, shift, from + DAY, from + 3 * DAY);
-  const at = (zone: string, h: number) => laid.get(zone)![hourOf2025(from, shift) + h];
+  const laid = agreedTrade(E, { borders: { DK }, prices: { DK1: new Map([[from, 80]]) } }, shift);
+  const at = (zone: string, h: number) => laid.get(zone)!.mw[hourOf2025(from, shift) + h];
   assert.deepEqual([at('DK1', 0) + at('DK2', 0), at('DK1', 29) + at('DK2', 29)].map(Math.round), [900, 929]);
-  assert.deepEqual([at('DK1', 30) + at('DK2', 30), at('DK1', 54) + at('DK2', 54)].map(Math.round), [906, 906], 'the same hour of the last day known');
-  assert.ok(at('DK1', 0) > 3 * at('DK2', 0));
+  assert.ok(Number.isNaN(at('DK1', 30)), 'nothing is agreed yet');
+  assert.ok(at('DK1', 0) > 3 * at('DK2', 0) && laid.get('DK1')!.gw > 3 * laid.get('DK2')!.gw);
+  assert.deepEqual([0, 1].map((h) => laid.get('DK1')!.price[hourOf2025(from, shift) + h]), [80, NaN]);
+  assert.equal(laid.get('DK2')!.price.length, 0);
   assert.equal(laid.has('FR'), false);
   assert.equal(lastKnown(DK, from + 2 * DAY + 3 * H), 927);
   assert.equal(lastKnown(DK, from - H), 0);
+});
+
+test('an hour that nothing is known for yet takes the trade and the price of the day before, moved with the residual load', () => {
+  const day = (v: number) => Float64Array.from({ length: 72 }, (_, h) => (h < 24 ? v + h : NaN));
+  const [a, b] = [{ mw: day(1000), gw: 0.1, cap: 4000 }, { mw: day(-500), gw: 0.3, cap: 3000 }];
+  const more = (by: number) => () => by;
+  const never = () => { throw new Error('nobody asks for the weather of an hour that was agreed'); };
+  assert.deepEqual(tradeIn(5, [a, b], never), [1005, -495]);
+  assert.deepEqual(tradeIn(29, [a, b], more(0)), [1005, -495], 'the same load, wind and sun: the same trade');
+  assert.deepEqual(tradeIn(53, [a, b], more(-5000)).map(Math.round), [505, -1995], 'of the last day known, two days before');
+  assert.deepEqual(tradeIn(29, [a, { cap: 700 }], more(-5000)).map(Math.round), [505, NaN], 'a border of which nothing is known has its own price');
+  assert.deepEqual(tradeIn(29, [a, b], more(-20_000)).map(Math.round), [-995, -3000], 'no more than a border carries');
+  // A storm after a calm day: 60 GW more wind. All borders together sold no more than 17.8 GW in any hour of 2025.
+  const wide = [1, 2, 3].map((i) => ({ mw: day(1000 * i), gw: 0.14, cap: 9000 }));
+  const storm = tradeIn(29, wide, more(-60_000));
+  assert.ok(Math.abs(storm.reduce((x, y) => x + y, 0) + 17_800) < 1, `${storm}`);
+  assert.ok(storm.every((mw, i) => mw > -9000 && mw < 1000 * i), 'each gives way in part');
+  const paid = { price: day(100), eur: 2 };
+  assert.equal(priceIn(5, paid, 105, never), 105);
+  assert.equal(priceIn(29, paid, 105, more(-20_000)), 65, '20 GW more wind at 2 EUR each');
+  assert.equal(priceIn(29, paid, 105, more(-60_000)), 0, 'wind alone does not take a price below nought');
+  assert.equal(priceIn(29, paid, -30, more(-60_000)), -30, 'where it was below, it stays');
+  assert.equal(priceIn(29, {}, 80, never), 80, 'a neighbour without prices keeps its own');
+});
+
+test('wind that found no buyer stays at home, whatever the published price', () => {
+  // 10 GW of wind over a load of 4, on a day that is agreed to bring in 3 more: 9 are left over.
+  const offer: Offer = { base: -4, prices: [0], mw: [10] };
+  const given: { mw: number; price: number }[] = [];
+  const engine = { storage: [], clock: 0, offer: () => offer, schedule: (mw: number, price: number) => given.push({ mw, price }) };
+  const market = { regionCount: 1, neighbourDefs: [{ id: 'FR', basePrice: 80 }], branches: [{ a: 0, b: 1, capMW: 10, kind: 'ac' }], borderCapMW: () => 10, neighbourPrice: () => 90, net: {} as { clear: (bids: object[]) => void } };
+  const co = { clock: 0, market, regions: [{ engine }], redispatcher: { plan() {} }, clearing: { price: 0, trade: [0] } };
+  const agreed = new Map([['FR', { mw: new Float64Array(8760).fill(3), price: [], gw: 0, eur: 0 }]]);
+  nationalMarket(co, 1, agreed, { vreOf: null });
+  const told = () => {
+    market.net.clear([{ curve: offer }]);
+    engine.schedule(0, co.clearing.price);
+    return given.at(-1)!.price;
+  };
+  assert.ok(told() < 0, 'under the bid of the wind: the state sends none of it out');
+  assert.ok(co.clearing.price > 50 && co.clearing.trade[0] === 3, 'though the neighbours would pay for it');
+  // With a load that takes all of the wind, what the forecast missed may leave.
+  offer.base = -40;
+  offer.prices = [0, 60];
+  offer.mw = [10, 40];
+  assert.ok(told() > 0);
 });
 
 test('stores fill in the cheap hours of their own day and run in the dear ones', () => {

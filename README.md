@@ -170,9 +170,9 @@ The weather of past hours is the newest forecast run that covers them, not a mea
 ## What it is not
 
 - **Not a forecast of the trade.** What crosses the borders follows from the weather and the plants of all of Europe,
-  which are not in it, so it is taken as agreed. Hours not agreed yet repeat the day before. In another version of
-  Germany each border answers to the price, up to its rating. The battery study has
-  [assumptions of its own](docs/battery-study.md).
+  which are not in it, so it is taken as agreed. Hours without a price or an agreed trade yet take those of the day
+  before, moved with the load less wind and sun as they moved in 2025. In another version of Germany each border answers
+  to the price, up to its rating. The battery study has [assumptions of its own](docs/battery-study.md).
 - **Not every unit by itself.** The engine runs 16 state fleets on the real 220/380 kV grid. A
   corrected plant moves its state's fleet of that fuel.
 - **Not a measurement of single lines.** How full a line is comes from the model's load flow alone: measured

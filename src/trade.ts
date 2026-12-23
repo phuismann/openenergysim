@@ -6,7 +6,8 @@
  *
  * 1. The country as it is. What it trades was agreed on the exchange the day before, and is published. The plants and
  *    stores deliver that and the load, the cheapest first. The price is the exchange's: the one that all of them and the
- *    neighbours find, each at its own published price.
+ *    neighbours find, each at its own published price. For an hour that has no price or no agreed trade yet, those of the
+ *    day before are moved with the residual load (`FOLLOWS`).
  * 2. Another version of it (versions.ts). Nobody agreed any trade with that one. Its neighbours trade as with the country
  *    as it is, and more or less as its price moves away from that country's in the same quarter hour. A version that
  *    changes nothing trades the same.
@@ -15,7 +16,7 @@
 import { orders, award, type Order, type Period, type Unit } from './storage.ts';
 import type { Engine } from './engine.ts';
 import { BORDERS, type Hourly, type Measured } from './measured.ts';
-import { DAY, H, hourOf2025 } from './time.ts';
+import { DAY, H } from './time.ts';
 
 /** The price moves between these, as on the exchange the engine stands for, EUR/MWh. */
 const LOWEST = -500;
@@ -31,6 +32,27 @@ const EXCHANGE_DEPTH = 0.125;
 const STRAY = 100;
 /** The share of a border that the control rooms may trade back for a full line. The operators did so with 5 TWh in 2025. */
 const FOR_LINES = 0.15;
+/**
+ * How a neighbour follows the residual load, Germany's load less its wind and sun: for each GW that it lies higher than the
+ * day before at that time, the GW that the neighbour sells more and the EUR/MWh that its price is higher. Least squares over
+ * the hours of 2025 (Energy-Charts; day-ahead prices of the zones). Read from one half of the year and tried on the other,
+ * the net trade came out 2.2 GW off in the mean and not 4.2, as with the day before's alone, and 3.2 GW and not 10.0 in the
+ * hours whose residual load had moved by more than 20 GW. The Dutch price came out 18 EUR off and not 23, the Danish 21 and not 29.
+ */
+const FOLLOWS: Record<string, { gw: number; eur: number }> = {
+  DK: { gw: 0.057, eur: 2.7 },
+  PL: { gw: 0.029, eur: 1.5 },
+  CZ: { gw: 0.044, eur: 1.9 },
+  AT: { gw: 0.059, eur: 1.7 },
+  CH: { gw: 0.056, eur: 1.2 },
+  FR: { gw: 0.048, eur: 1 },
+  BE: { gw: 0.029, eur: 1.9 },
+  NL: { gw: 0.069, eur: 2.1 },
+  NO: { gw: 0.028, eur: 1.2 },
+  SE: { gw: 0.006, eur: 2 },
+};
+/** The most that Germany sold and bought in an hour of 2025, MW, over all these borders. */
+const MOST = { out: 17_800, in: 16_600 };
 /** What a state takes or gives at each price: `base` under all of its blocks, and each block's MW more from its price on. */
 export interface Offer {
   base: number;
@@ -114,28 +136,62 @@ export function settle(states:Offer[], neighbours:Neighbour[], storage:Order[][]
   return {price,sent,trade,residual,lacks};
 }
 
-/** MW into Germany from each of the engine's markets, by the hour of its year; NaN where nothing is known. */
-export type Agreed = Map<string, Float64Array>;
+/**
+ * What is known of each of the engine's markets by the hour of its year, NaN where nothing is yet: `mw` into Germany, as
+ * agreed, and its price. `gw`, `eur`: its part of `FOLLOWS`.
+ */
+export interface Known { mw: ArrayLike<number>; price: ArrayLike<number>; gw: number; eur: number }
+export type Agreed = Map<string, Known>;
 
 /** A country with two price zones has one figure: shared by what the lines and cables to each carry, GW. */
 const ZONES: Record<string, number> = { DK1: 3.5, DK2: 1 };
 
-/**
- * What was agreed, laid on the engine's hours. An hour not known yet repeats the day before, as the neighbours'
- * prices do: what is agreed for a day comes out in the evening before it.
- */
-export function agreedTrade(E: Engine, m: Pick<Measured, 'borders'>, shift: number, from: number, to: number): Agreed {
+/** What was agreed and the prices, laid on the engine's hours. The prices of a day come out at noon of the day before it, the trade in the evening. */
+export function agreedTrade(E: Engine, m: Pick<Measured, 'borders' | 'prices'>, shift: number): Agreed {
   const out: Agreed = new Map();
+  const lay = (s: Hourly | undefined): Float64Array => {
+    const known = [...(s ?? [])].sort((a, b) => a[0] - b[0]);
+    return known.length ? E.campaignHoursOf(known.map(([h]) => h - shift), known.map(([, v]) => v)) : new Float64Array();
+  };
   for (const [id, { market }] of Object.entries(BORDERS)) {
-    const known = [...(m.borders[id] ?? [])].sort((a, b) => a[0] - b[0]);
-    if (!known.length) continue;
-    const laid = E.campaignHoursOf(known.map(([h]) => h - shift), known.map(([, mw]) => mw)) as Float64Array;
-    const until = Math.min(laid.length, Math.ceil(hourOf2025(to, shift)) + 2);
-    for (let h = Math.max(24, Math.floor(hourOf2025(from, shift))); h < until; h++) if (!Number.isFinite(laid[h])) laid[h] = laid[h - 24];
+    if (!m.borders[id]?.size) continue;
+    const laid = lay(m.borders[id]);
     const all = market.reduce((a, z) => a + (ZONES[z] ?? 1), 0);
-    for (const z of market) out.set(z, laid.map((mw) => (mw * (ZONES[z] ?? 1)) / all));
+    for (const z of market) {
+      const part = (ZONES[z] ?? 1) / all;
+      out.set(z, { mw: laid.map((mw) => mw * part), price: lay(m.prices[z]), gw: FOLLOWS[id].gw * part, eur: FOLLOWS[id].eur });
+    }
   }
   return out;
+}
+
+/** The last hour up to `h` at its time of the day that a series knows, or a negative one. */
+function lastOf(s: ArrayLike<number> | undefined, h: number): number {
+  let at = h;
+  while (at >= 0 && !Number.isFinite(s?.[at])) at -= 24;
+  return at;
+}
+
+/**
+ * MW that each neighbour sells in hour `h`: what was agreed, or, where nothing is yet, the trade of the last day known at
+ * that time, moved with the residual load since then. NaN for a border of which nothing is known.
+ * `more`: MW that the residual load of `h` lies over that of an earlier hour. `cap`: MW that the border carries.
+ */
+export function tradeIn(h: number, borders: (Partial<Known> & { cap: number })[], more: (since: number) => number): number[] {
+  const last = borders.map((b) => lastOf(b.mw, h));
+  const was = borders.map((b, i) => (last[i] < 0 ? NaN : clamp(b.mw![last[i]], b.cap)));
+  if (last.every((at) => at === h || at < 0)) return was;
+  const moved = borders.map((b, i) => (last[i] < 0 || last[i] === h ? was[i] : clamp(was[i] + b.gw! * more(last[i]), b.cap)));
+  // All borders together never sold or bought as much in an hour as each of them could.
+  const [before, after] = [was, moved].map((all) => all.reduce((a, mw) => a + (mw || 0), 0));
+  const part = after === before ? 0 : Math.max(0, Math.min(1, (Math.max(-MOST.out, Math.min(MOST.in, after)) - before) / (after - before)));
+  return was.map((mw, i) => mw + part * (moved[i] - mw));
+}
+
+/** The same for a neighbour's price: EUR/MWh in hour `h`, where `was` is its last one known at that time. The wind alone takes no price below nought. */
+export function priceIn(h: number, b: Partial<Known>, was: number, more: (since: number) => number): number {
+  const last = lastOf(b.price, h);
+  return last < 0 || last === h ? was : Math.max(Math.min(was, 0), was + (b.eur! * more(last)) / 1000);
 }
 
 /** The same for one series by the hour, such as what Luxembourg takes: the last one known at that time of the day. */
@@ -202,6 +258,9 @@ export function forecast(states:Offer[],neighbours:Neighbour[],power:number) {
   return {price:price(0),buy:volumes.map(q=>price(q)),sell:volumes.map(q=>price(-q))};
 }
 
+/** By the engine's hour: MW that each neighbour sells, NaN where nothing is known of it, and its own price. */
+export type Expected = Map<number, { mw: number[]; price: number[] }>;
+
 export interface Trading {
   /** Germany's published price by the hour, for the study: both of its cases answer to it */
   hub?: (hour: number) => number;
@@ -209,13 +268,17 @@ export interface Trading {
   keep?: Today;
   /** and another version of it reads that */
   today?: Today;
+  /** What `tradeIn` and `priceIn` said for each hour: the country as it is fills it, and its other versions trade by it too. */
+  expected?: Expected;
+  /** the engine's own reading of a state's wind and sun at any minute */
+  vreOf: Engine;
   depth?: number;
   /** the neighbours that trade back for full lines, and how far; by default all of them, by a part of their border */
   back?: Record<string,{up:number;down:number}>;
   mayRunShort?: boolean;
 }
 
-export function nationalMarket(co:Engine,scale:number,agreed:Agreed,{hub,keep,today,back,depth=DEPTH,mayRunShort=false}:Trading={}):void {
+export function nationalMarket(co:Engine,scale:number,agreed:Agreed,{hub,keep,today,back,vreOf,expected=new Map(),depth=DEPTH,mayRunShort=false}:Trading):void {
   const market = co.market;
   const { net, neighbourDefs: abroad, branches } = market;
   const states: number = market.regionCount;
@@ -228,6 +291,30 @@ export function nationalMarket(co:Engine,scale:number,agreed:Agreed,{hub,keep,to
   // Inside the country no line limits what is sold, so none limits what a state in need draws from the others either.
   for (const b of branches) if (b.a < states && b.b < states) b.capMW *= 10;
 
+  /** MW that the country's load lies over its wind and sun in the middle of an hour, as its own forecast has them. */
+  const residualLoad=(h:number)=>co.regions.reduce((a:number,{engine}:Engine)=>{
+    const v=vreOf(engine.units,engine,engine.weather,engine.clock,h*60+30);
+    return a+engine.loadAt(h*60+30)-v.pv-v.onshore-v.offshore-v.rooftop;
+  },0)/scale;
+  const borders=abroad.map((n:Engine,i:number)=>({...agreed.get(n.id),cap:cap[i]/scale}));
+  const abroadIn=(h:number)=>{
+    let e=expected.get(h);
+    if(!e){
+      const more=(since:number)=>residualLoad(h)-residualLoad(since);
+      e={mw:tradeIn(h,borders,more),price:abroad.map((n:Engine,i:number)=>priceIn(h,borders[i],market.neighbourPrice(n,h*60),more))};
+      expected.set(h,e);
+    }
+    return e;
+  };
+  // A state sends out wind and sun past its schedule where the hour's price is at or over their bid: what its forecast
+  // missed. What found no buyer in this auction is not that, and stays at home. So the price that a state sends by is the
+  // one that the auction settled at, under which a block was taken whole, and not the published one.
+  let whole=0;
+  for(const {engine} of co.regions){
+    const schedule=engine.schedule.bind(engine);
+    engine.schedule=(mw:number,_published:number,...rest:unknown[])=>schedule(mw,whole,...rest);
+  }
+
   let latest:Neighbour[]=[];
   let at=-1;
   const forecasts=new Map<number,ReturnType<typeof forecast>>();
@@ -235,12 +322,14 @@ export function nationalMarket(co:Engine,scale:number,agreed:Agreed,{hub,keep,to
     const hour=Math.floor(co.clock/60);
     const paid=today?.get(co.clock);
     // `at`: the price that the agreed trade belongs to. Where nothing is known of a border it trades at its own price.
-    const abroadAt=(h:number,at:number|null,far=depth,slack=0):Neighbour[]=>abroad.map((n:Engine,i:number)=>{
-      const scheduled=agreed.get(n.id)?.[h];
-      const known=scheduled!==undefined && Number.isFinite(scheduled);
-      return {agreed:known?scheduled!*scale:0, price:known && at!==null?at:market.neighbourPrice(n,h*60),
-              cap:cap[i],rise:far*n.basePrice/Math.max(1e-6,cap[i]),slack:known?slack:0};
-    });
+    const abroadAt=(h:number,at:number|null,far=depth,slack=0):Neighbour[]=>{
+      const {mw,price}=abroadIn(h);
+      return abroad.map((n:Engine,i:number)=>{
+        const known=Number.isFinite(mw[i]);
+        return {agreed:known?mw[i]*scale:0, price:known && at!==null?at:price[i],
+                cap:cap[i],rise:far*n.basePrice/Math.max(1e-6,cap[i]),slack:known?slack:0};
+      });
+    };
     const free=(h:number)=>abroadAt(h,null,EXCHANGE_DEPTH);
     /**
      * The neighbours of an hour to come, for what the stores expect. The same for the country as it is and for its other
@@ -270,6 +359,7 @@ export function nationalMarket(co:Engine,scale:number,agreed:Agreed,{hub,keep,to
     const neighbours=hub?abroadAt(hour,hub(hour)):paid?abroadAt(hour,paid.last).map((n,i)=>({...n,agreed:paid.trade[i],price:paid.last})):abroadAt(hour,found,depth,STRAY);
     const {price,sent,trade,residual,lacks}=settle(offers,neighbours,storage,mayRunShort);
     if(found!==null) keep?.set(co.clock,{price:found,last:price,trade});
+    whole=price-BLOCK/2;
     const published=found??(paid?Math.max(LOWEST,Math.min(HIGHEST,paid.price+price-paid.last)):price);
     latest=neighbours;
     co.clearing={price:published,residual,trade,cap,awards:sent.map((mw,i)=>mw-lacks[i]-gives(offers[i],price))};
