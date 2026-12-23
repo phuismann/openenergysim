@@ -47,7 +47,13 @@ export const MODEL_KINDS: Record<string, string[]> = {
 };
 const STORES = ['pumped', 'battery'];
 /** Raise it when `putDataset`, trade.ts, plants.ts, weather.ts or calendar.ts change how the country runs: kept states and tunings of before are then left. */
-export const RULES = 11;
+export const RULES = 12;
+/**
+ * The country's wind turbines on land: which share of their power is all there from which wind at 100 m on (m/s). Fitted on
+ * what they made in the hours of 2025 with a price over 5 EUR, with what was held back for the grid; either half of the weeks
+ * gives nearly the same. In the engine all of them make full power from 10.2 m/s on. In the country four fifths do at the most.
+ */
+const TURBINES: [from: number, share: number][] = [[7, 0.2], [11, 0.61]];
 /** The engine's own share of each kind that runs at any price (`MUST_RUN_2025`), and the bid it holds such plant at. */
 const HELD = { lignite: 0.22, coal: 0.1, gas: 0.15 };
 const ANY_PRICE = -50;
@@ -67,6 +73,10 @@ const PUMPED_BACK = 0.75;
 const GAS_MOST = 20_574;
 export const isSimulated = (fuel: string, state: string): boolean => !!state && (fuel in MODEL_KINDS || STORES.includes(fuel));
 
+/** What a state makes from the weather in the engine, its turbines on land as the country has them (`TURBINES`). */
+export const turbinesOf = (weather: unknown[][]): unknown[][] =>
+  weather.flatMap((w) => (w[9] === 'onshore' ? TURBINES.map(([from, share]) => [...w.slice(0, 5), (w[5] as number) * share, w[6], from, ...w.slice(8)]) : [w]));
+
 /** Part of a state's plants of one kind runs at any price, the other as its cost says: how much of them each is. */
 function split(m: Engine, kind: string, runs: number, rest: number, as: string): void {
   for (const f of m.firm.filter((x: unknown[]) => x[3] === kind)) {
@@ -83,7 +93,8 @@ function split(m: Engine, kind: string, runs: number, rest: number, as: string):
  *
  * Biomass comes down to what it makes in the month. The engine holds its whole installed
  * power ready whenever the price pays, but a biogas plant has engines for more than its gas.
- * Wind and sun grow by what was built since 2025, the farms at sea stand with the state where their power
+ * Turbines on land make what they made in 2025 at the same wind (`turbinesOf`). Wind and sun grow by what
+ * was built since 2025, the farms at sea stand with the state where their power
  * lands (data/plants/sea.json), and the sun comes down to what reaches the public
  * grid, as it is measured. Pumped storage, which the engine has none of, is added from the register.
  *
@@ -102,6 +113,7 @@ export function putDataset(E: Engine, d: Dataset, base: Dataset, ready: Ready | 
   E.GRID_DATA.lines = d.lines.map((l) => [index.get(l.from), index.get(l.to), l.kv, l.circuits, l.mva, l.xpu, l.km, (l.cable ? 1 : 0) | (l.hvdc ? 2 : 0) | (l.transformer ? 4 : 0), '']);
 
   const models = structuredClone(pristine);
+  for (const m of models) m.weather = turbinesOf(m.weather);
   const national = (kinds: string[]): number =>
     models.reduce((a, m) => a + m.firm.reduce((s: number, f: unknown[]) => s + (kinds.includes(f[3] as string) ? (f[1] as number) : 0), 0) + m.weather.reduce((s: number, w: unknown[]) => s + (kinds.includes(w[9] as string) ? (w[5] as number) : 0), 0), 0);
   const bring = (fuel: string, mw: number): void => {

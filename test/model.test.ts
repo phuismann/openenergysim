@@ -9,6 +9,7 @@ import { correct, FLEET, problemsOf, readBase, seaOf } from '../src/dataset.ts';
 import { daysIn, midnight, recordOf, type Kept } from '../src/days.ts';
 import { installedByState, landsIn, readDistricts, smallSolar } from '../src/districts.ts';
 import { fromEdm, toEdm, type EdmElement } from '../src/edm.ts';
+import { turbinesOf } from '../src/engine.ts';
 import { inside } from '../src/geo.ts';
 import { lineEnds, packLoads, shownLines } from '../src/lines.ts';
 import { setLinks } from '../src/links.ts';
@@ -704,6 +705,18 @@ test('the wind factor is the one that meets what was measured', () => {
   near(asked(24)!.windFactor, 1.1);
   near(asked(24, false)!.windFactor, 1.2);
   assert.ok(asked(24)!.sunFactor < 1.12 && asked(24, false)!.sunFactor > 1.8, 'a dark day is no measure of the sun for the days after it');
+});
+
+test('in a storm the turbines on land are never all at full power, and in little wind some make more', () => {
+  const row = (kind: string, rated: number) => [0, 0, 1, 1, 1, 100, 0.5, rated, 0, kind];
+  const engine = [row('onshore', 10.2), row('offshore', 10.8), row('pv', 0)];
+  const country = turbinesOf(engine);
+  const made = (rows: unknown[][], wind: number) => rows.filter((w) => w[9] === 'onshore').reduce((a, w) => a + (w[5] as number) * Math.min(1, (wind / (w[7] as number)) ** 3), 0);
+  // The most of any hour of 2025 was 73 % of what stood on land, and 76.5 % with what was held back for the grid.
+  assert.ok(made(country, 20) > 77 && made(country, 20) < 85, `${made(country, 20)} %`);
+  assert.ok(made(country, 10) < 0.75 * made(engine, 10));
+  assert.ok(made(country, 5) > made(engine, 5));
+  assert.deepEqual(country.slice(-2), engine.slice(-2), 'the farms at sea and the sun are left as they are');
 });
 
 test('a hole in a ring is outside', () => {

@@ -135,8 +135,9 @@ with its reason.
    is not always a calm above (`config/wind.json`). It is read at the 39 stations with a wind record of their own, and
    at another only where none of them is near.
 2. Fetch measured power, border trade and day-ahead prices from Energy-Charts.
-3. Bring the engine's plants of 2025 to today (`src/engine.ts`): wind and sun by what was built since, the sun
-   to what reaches the public grid, each state's farms at sea to those that feed in there by now
+3. Bring the engine's plants of 2025 to today (`src/engine.ts`): wind and sun by what was built since, the turbines on
+   land to what they made in 2025 at the same wind (in a storm no more than four fifths of their power is there at once),
+   the sun to what reaches the public grid, each state's farms at sea to those that feed in there by now
    (`data/plants/sea.json`), biomass to what it makes in that month of the year
    (`data/plants/biomass-months.json`), and the pumped storage of the register added.
 4. Bring the load to Germany's measured curve of 2025 (`config/load-2025.json`), with the holidays and the days around
