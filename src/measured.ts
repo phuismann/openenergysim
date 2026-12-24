@@ -12,6 +12,10 @@ const DIR = join(CACHE, 'measured');
 const ZONES = ['DE-LU', 'NL', 'BE', 'FR', 'CH', 'AT', 'CZ', 'PL', 'DK1', 'DK2', 'SE4', 'NO2'];
 /** The API allows two calls a minute to one endpoint. */
 const PRICE_GAP_MS = 31_000;
+/** Calls in a row that failed, after which this run asks no more: a source that is down would use up the run's twelve minutes in waiting. */
+const GIVE_UP_AFTER = 2;
+/** From then on no further price is asked for. The next run goes on where this one stopped. */
+const ASK_FOR_S = 6 * 60;
 
 export type Hourly = Map<number, number>;
 
@@ -109,29 +113,35 @@ export function tradeOf(cross: Cross | null, flows: Cross | null): { by: Record<
 async function refresh(from: number, anew: boolean): Promise<void> {
   const now = Date.now() / 1000;
   const range = `start=${iso(from).slice(0, 10)}&end=${iso(now + 2 * DAY).slice(0, 10)}`;
+  let failed = 0;
   const get = async (name: string, path: string): Promise<boolean> => {
+    if (failed >= GIVE_UP_AFTER) return false;
     try {
-      const body = await download(`${API}/${path}&${range}`, 2, PRICE_GAP_MS);
+      const body = await download(`${API}/${path}&${range}`, failed ? 1 : 2, PRICE_GAP_MS);
+      failed = 0;
       if (body) writeWhole(join(DIR, name), body);
       return !!body;
     } catch (e) {
       console.log(`measured: ${name} kept from before (${String(e).slice(0, 120)})`);
+      if (++failed === GIVE_UP_AFTER) console.log('measured: Energy-Charts does not answer, everything else is kept from before');
       return false;
     }
   };
   await get('power.json', 'public_power?country=de');
   await get('cross.json', 'cbet?country=de');
   await get('flows.json', 'cbpf?country=de');
-  // Prices come once a day, early in the afternoon: asked for twice a day.
+  // Prices come once a day, early in the afternoon: asked for twice a day, each zone until it was had.
   const half = `${iso(now).slice(0, 10)}-${new Date().getUTCHours() >= 13 ? 'pm' : 'am'}`;
   const stamp = join(DIR, 'prices-asked.json');
-  if (!anew && readJson<string>(stamp) === half) return;
-  let all = true;
-  for (const [i, z] of ZONES.entries()) {
+  const asked = readJson<{ half: string; zones: string[] }>(stamp);
+  const had = !anew && asked?.half === half ? asked.zones : [];
+  for (const [i, z] of ZONES.filter((x) => !had.includes(x)).entries()) {
+    if (failed >= GIVE_UP_AFTER || (!anew && Date.now() / 1000 - now > ASK_FOR_S)) return;
     if (i) await sleep(PRICE_GAP_MS);
-    all = (await get(`price-${z}.json`, `price?bzn=${z}`)) && all;
+    if (!(await get(`price-${z}.json`, `price?bzn=${z}`))) continue;
+    had.push(z);
+    writeWhole(stamp, JSON.stringify({ half, zones: had }));
   }
-  if (all) writeWhole(stamp, JSON.stringify(half));
 }
 
 export async function measured(from: number, offline = false, anew = false): Promise<Measured> {
